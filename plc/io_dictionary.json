@@ -1,8 +1,8 @@
 {
- "format": "autoline360-io-dictionary",
+ "format": "olf4-io-dictionary",
  "version": 1,
  "status": "LOGICAL_TAGS_ONLY_NOT_HARDWARE_VALIDATED",
- "note": "Logical signals for the simulated cell. No terminal numbers, voltages or wiring are specified; those require a qualified engineer.",
+ "note": "Logical signals for the simulated OLF-4 filling line. No terminal numbers, voltages or wiring are specified; those require a qualified engineer.",
  "points": [
   {
    "tag": "DI_StartPB",
@@ -17,7 +17,7 @@
    "tag": "DI_StopPB",
    "signalClass": "DI",
    "iecType": "BOOL",
-   "meaning": "Normal stop pushbutton",
+   "meaning": "Stop pushbutton",
    "default": false,
    "simulatedSource": "Operator panel (simulated)",
    "hardwareValidated": "NO"
@@ -32,219 +32,603 @@
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DI_GuardHealthy",
-   "signalClass": "DI",
-   "iecType": "BOOL",
-   "meaning": "Simulated guard/safety system status",
-   "default": true,
-   "simulatedSource": "Guard door model",
-   "hardwareValidated": "NO"
-  },
-  {
    "tag": "DI_EStopHealthy",
    "signalClass": "DI",
    "iecType": "BOOL",
-   "meaning": "Simulated E-stop status feedback (not safety-rated)",
+   "meaning": "E-stop status feedback from separate safety system (not safety-rated here)",
    "default": true,
    "simulatedSource": "E-stop model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_DoorsClosed",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "All guard doors closed (status feedback from safety system)",
+   "default": true,
+   "simulatedSource": "Guard door model",
    "hardwareValidated": "NO"
   },
   {
    "tag": "DI_AirHealthy",
    "signalClass": "DI",
    "iecType": "BOOL",
-   "meaning": "Air pressure above threshold",
+   "meaning": "Compressed air above threshold",
    "default": true,
-   "simulatedSource": "Pneumatic unit model",
+   "simulatedSource": "Pneumatic supply model",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DI_DriveReady",
+   "tag": "DI_IndexServoReady",
    "signalClass": "DI",
    "iecType": "BOOL",
-   "meaning": "VFD ready",
+   "meaning": "Index servo drive ready",
    "default": true,
-   "simulatedSource": "Drive model",
+   "simulatedSource": "Index servo model",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DI_DriveFault",
+   "tag": "DI_IndexServoFault",
    "signalClass": "DI",
    "iecType": "BOOL",
-   "meaning": "VFD fault",
+   "meaning": "Index servo drive fault",
    "default": false,
-   "simulatedSource": "Drive model",
+   "simulatedSource": "Index servo model",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DI_PE_Entry",
+   "tag": "DI_IndexInPosition",
    "signalClass": "DI",
    "iecType": "BOOL",
-   "meaning": "Entry photoeye (x=0.60 m)",
-   "default": false,
-   "simulatedSource": "Beam vs product geometry",
-   "hardwareValidated": "NO"
-  },
-  {
-   "tag": "DI_PE_Classify",
-   "signalClass": "DI",
-   "iecType": "BOOL",
-   "meaning": "Classifier photoeye (x=1.25 m)",
-   "default": false,
-   "simulatedSource": "Beam vs product geometry",
-   "hardwareValidated": "NO"
-  },
-  {
-   "tag": "DI_ClassA",
-   "signalClass": "DI",
-   "iecType": "BOOL",
-   "meaning": "Classifier: type A bit",
-   "default": false,
-   "simulatedSource": "Vision classifier model",
-   "hardwareValidated": "NO"
-  },
-  {
-   "tag": "DI_ClassB",
-   "signalClass": "DI",
-   "iecType": "BOOL",
-   "meaning": "Classifier: type B bit",
-   "default": false,
-   "simulatedSource": "Vision classifier model",
-   "hardwareValidated": "NO"
-  },
-  {
-   "tag": "DI_PE_ExitA",
-   "signalClass": "DI",
-   "iecType": "BOOL",
-   "meaning": "Lane A exit confirmation",
-   "default": false,
-   "simulatedSource": "Lane A beam",
-   "hardwareValidated": "NO"
-  },
-  {
-   "tag": "DI_PE_ExitB",
-   "signalClass": "DI",
-   "iecType": "BOOL",
-   "meaning": "Lane B exit confirmation",
-   "default": false,
-   "simulatedSource": "Lane B beam",
-   "hardwareValidated": "NO"
-  },
-  {
-   "tag": "DI_PE_Reject",
-   "signalClass": "DI",
-   "iecType": "BOOL",
-   "meaning": "Reject exit confirmation (x=4.80 m)",
-   "default": false,
-   "simulatedSource": "Reject beam",
-   "hardwareValidated": "NO"
-  },
-  {
-   "tag": "DI_DivA_Home",
-   "signalClass": "DI",
-   "iecType": "BOOL",
-   "meaning": "Diverter A cylinder home",
+   "meaning": "Index axis in position (move complete)",
    "default": true,
-   "simulatedSource": "Cylinder A reed switch model",
+   "simulatedSource": "Index servo model",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DI_DivA_Extended",
+   "tag": "DI_NozzleBeamUp",
    "signalClass": "DI",
    "iecType": "BOOL",
-   "meaning": "Diverter A cylinder extended",
-   "default": false,
-   "simulatedSource": "Cylinder A reed switch model",
-   "hardwareValidated": "NO"
-  },
-  {
-   "tag": "DI_DivB_Home",
-   "signalClass": "DI",
-   "iecType": "BOOL",
-   "meaning": "Diverter B cylinder home",
+   "meaning": "Filling nozzle beam at top",
    "default": true,
-   "simulatedSource": "Cylinder B reed switch model",
+   "simulatedSource": "Nozzle beam model",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DI_DivB_Extended",
+   "tag": "DI_NozzleBeamDown",
    "signalClass": "DI",
    "iecType": "BOOL",
-   "meaning": "Diverter B cylinder extended",
+   "meaning": "Filling nozzle beam at dive depth",
    "default": false,
-   "simulatedSource": "Cylinder B reed switch model",
+   "simulatedSource": "Nozzle beam model",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DI_LaneA_Full",
+   "tag": "DI_PumpReady",
    "signalClass": "DI",
    "iecType": "BOOL",
-   "meaning": "Lane A bin full",
-   "default": false,
-   "simulatedSource": "Bin A level model",
+   "meaning": "All servo piston pumps ready",
+   "default": true,
+   "simulatedSource": "Pump drive model",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DI_LaneB_Full",
+   "tag": "DI_PumpBusy_1",
    "signalClass": "DI",
    "iecType": "BOOL",
-   "meaning": "Lane B bin full",
+   "meaning": "Pump 1 dosing in progress",
    "default": false,
-   "simulatedSource": "Bin B level model",
+   "simulatedSource": "Pump 1 model",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "AI_ActualSpeed",
+   "tag": "DI_PumpBusy_2",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Pump 2 dosing in progress",
+   "default": false,
+   "simulatedSource": "Pump 2 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_PumpBusy_3",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Pump 3 dosing in progress",
+   "default": false,
+   "simulatedSource": "Pump 3 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_PumpBusy_4",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Pump 4 dosing in progress",
+   "default": false,
+   "simulatedSource": "Pump 4 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_CapperUp",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Capping head at top",
+   "default": true,
+   "simulatedSource": "Capper model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_CapperDown",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Capping head down on bottles",
+   "default": false,
+   "simulatedSource": "Capper model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_CapChuteOK",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Cap chute above minimum level",
+   "default": true,
+   "simulatedSource": "Cap feeder model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_InfeedBottlesOK",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Infeed accumulation has enough bottles for an index",
+   "default": true,
+   "simulatedSource": "Infeed model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_BottlePresent_1",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Bottle present at infeed slot 1",
+   "default": false,
+   "simulatedSource": "Infeed sensors",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_BottlePresent_2",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Bottle present at infeed slot 2",
+   "default": false,
+   "simulatedSource": "Infeed sensors",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_BottlePresent_3",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Bottle present at infeed slot 3",
+   "default": false,
+   "simulatedSource": "Infeed sensors",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_BottlePresent_4",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Bottle present at infeed slot 4",
+   "default": false,
+   "simulatedSource": "Infeed sensors",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_BottleDown",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Toppled bottle detected at infeed",
+   "default": false,
+   "simulatedSource": "Infeed topple sensor",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_TankLow",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Product buffer tank below low level (20 %)",
+   "default": false,
+   "simulatedSource": "Tank level switch",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_TankLowLow",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Product buffer tank below low-low level (5 %)",
+   "default": false,
+   "simulatedSource": "Tank level switch",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_VisionReady",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Vision system ready",
+   "default": true,
+   "simulatedSource": "Vision model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_VisCapOK_1",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Vision: cap present and straight on slot 1",
+   "default": false,
+   "simulatedSource": "Vision model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_VisCapOK_2",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Vision: cap present and straight on slot 2",
+   "default": false,
+   "simulatedSource": "Vision model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_VisCapOK_3",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Vision: cap present and straight on slot 3",
+   "default": false,
+   "simulatedSource": "Vision model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_VisCapOK_4",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Vision: cap present and straight on slot 4",
+   "default": false,
+   "simulatedSource": "Vision model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_RejectPushersHome",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "All reject pushers retracted",
+   "default": true,
+   "simulatedSource": "Reject pusher model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_RejectConfirm",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Reject chute photoeye (one pulse per rejected bottle)",
+   "default": false,
+   "simulatedSource": "Reject chute model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_OutfeedCount",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Outfeed photoeye (one pulse per good bottle)",
+   "default": false,
+   "simulatedSource": "Outfeed model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_OutfeedFull",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Outfeed table full / blocked",
+   "default": false,
+   "simulatedSource": "Outfeed model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_TareIn_1",
    "signalClass": "AI",
    "iecType": "REAL",
-   "meaning": "Measured belt speed",
+   "meaning": "Tare-in load cell 1 (empty bottle)",
    "default": 0,
-   "unit": "m/s",
-   "simulatedSource": "Drive model ramp",
+   "unit": "g",
+   "simulatedSource": "Load cell TI1 model",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "AI_EncoderPulses",
+   "tag": "AI_TareIn_2",
    "signalClass": "AI",
-   "iecType": "DINT",
-   "meaning": "Accumulated belt encoder pulses (1000 / m)",
+   "iecType": "REAL",
+   "meaning": "Tare-in load cell 2 (empty bottle)",
    "default": 0,
-   "unit": "pulses",
-   "simulatedSource": "Belt encoder model",
+   "unit": "g",
+   "simulatedSource": "Load cell TI2 model",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DO_ConveyorRun",
+   "tag": "AI_TareIn_3",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Tare-in load cell 3 (empty bottle)",
+   "default": 0,
+   "unit": "g",
+   "simulatedSource": "Load cell TI3 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_TareIn_4",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Tare-in load cell 4 (empty bottle)",
+   "default": 0,
+   "unit": "g",
+   "simulatedSource": "Load cell TI4 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_Gross_1",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Tare-out load cell 1 (filled, capped bottle)",
+   "default": 0,
+   "unit": "g",
+   "simulatedSource": "Load cell TO1 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_Gross_2",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Tare-out load cell 2 (filled, capped bottle)",
+   "default": 0,
+   "unit": "g",
+   "simulatedSource": "Load cell TO2 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_Gross_3",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Tare-out load cell 3 (filled, capped bottle)",
+   "default": 0,
+   "unit": "g",
+   "simulatedSource": "Load cell TO3 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_Gross_4",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Tare-out load cell 4 (filled, capped bottle)",
+   "default": 0,
+   "unit": "g",
+   "simulatedSource": "Load cell TO4 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_CapTorque_1",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Capping spindle 1 final torque",
+   "default": 0,
+   "unit": "N·cm",
+   "simulatedSource": "Spindle 1 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_CapTorque_2",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Capping spindle 2 final torque",
+   "default": 0,
+   "unit": "N·cm",
+   "simulatedSource": "Spindle 2 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_CapTorque_3",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Capping spindle 3 final torque",
+   "default": 0,
+   "unit": "N·cm",
+   "simulatedSource": "Spindle 3 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_CapTorque_4",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Capping spindle 4 final torque",
+   "default": 0,
+   "unit": "N·cm",
+   "simulatedSource": "Spindle 4 model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_TankLevel",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Product buffer tank level",
+   "default": 75,
+   "unit": "%",
+   "simulatedSource": "Tank model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_IndexStart",
    "signalClass": "DO",
    "iecType": "BOOL",
-   "meaning": "Drive run command",
+   "meaning": "Index servo: start one index move",
    "default": false,
    "simulatedSource": "Virtual controller",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DO_FeederEnable",
+   "tag": "DO_NozzleDive",
    "signalClass": "DO",
    "iecType": "BOOL",
-   "meaning": "Feeder enable",
+   "meaning": "Nozzle beam: dive into bottles",
    "default": false,
    "simulatedSource": "Virtual controller",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DO_DivA_Extend",
+   "tag": "DO_PumpDose_1",
    "signalClass": "DO",
    "iecType": "BOOL",
-   "meaning": "Diverter A extend solenoid",
+   "meaning": "Pump 1: start dose",
    "default": false,
    "simulatedSource": "Virtual controller",
    "hardwareValidated": "NO"
   },
   {
-   "tag": "DO_DivB_Extend",
+   "tag": "DO_PumpDose_2",
    "signalClass": "DO",
    "iecType": "BOOL",
-   "meaning": "Diverter B extend solenoid",
+   "meaning": "Pump 2: start dose",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_PumpDose_3",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Pump 3: start dose",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_PumpDose_4",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Pump 4: start dose",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AO_PumpVolume_1",
+   "signalClass": "AO",
+   "iecType": "REAL",
+   "meaning": "Pump 1: dose volume setpoint (incl. weight correction)",
+   "default": 0,
+   "unit": "mL",
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AO_PumpVolume_2",
+   "signalClass": "AO",
+   "iecType": "REAL",
+   "meaning": "Pump 2: dose volume setpoint (incl. weight correction)",
+   "default": 0,
+   "unit": "mL",
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AO_PumpVolume_3",
+   "signalClass": "AO",
+   "iecType": "REAL",
+   "meaning": "Pump 3: dose volume setpoint (incl. weight correction)",
+   "default": 0,
+   "unit": "mL",
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AO_PumpVolume_4",
+   "signalClass": "AO",
+   "iecType": "REAL",
+   "meaning": "Pump 4: dose volume setpoint (incl. weight correction)",
+   "default": 0,
+   "unit": "mL",
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_CapperDown",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Capping head: lower onto bottles",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_CapperSpin",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Capping spindles: tighten",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_RejectPush_1",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Reject pusher 1: extend",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_RejectPush_2",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Reject pusher 2: extend",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_RejectPush_3",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Reject pusher 3: extend",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_RejectPush_4",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Reject pusher 4: extend",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_InfeedEnable",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Infeed: release bottles into the machine",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_OutfeedRun",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Outfeed table conveyor run",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_TankInletValve",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Product tank inlet valve open",
    "default": false,
    "simulatedSource": "Virtual controller",
    "hardwareValidated": "NO"
@@ -253,7 +637,7 @@
    "tag": "DO_LampGreen",
    "signalClass": "DO",
    "iecType": "BOOL",
-   "meaning": "Beacon green — running",
+   "meaning": "Stack light green",
    "default": false,
    "simulatedSource": "Virtual controller",
    "hardwareValidated": "NO"
@@ -262,7 +646,7 @@
    "tag": "DO_LampAmber",
    "signalClass": "DO",
    "iecType": "BOOL",
-   "meaning": "Beacon amber — ready / transitional",
+   "meaning": "Stack light amber",
    "default": false,
    "simulatedSource": "Virtual controller",
    "hardwareValidated": "NO"
@@ -271,7 +655,7 @@
    "tag": "DO_LampRed",
    "signalClass": "DO",
    "iecType": "BOOL",
-   "meaning": "Beacon red — fault",
+   "meaning": "Stack light red",
    "default": false,
    "simulatedSource": "Virtual controller",
    "hardwareValidated": "NO"
@@ -280,18 +664,8 @@
    "tag": "DO_Buzzer",
    "signalClass": "DO",
    "iecType": "BOOL",
-   "meaning": "Audible alert (unacknowledged alarm)",
+   "meaning": "Alarm horn",
    "default": false,
-   "simulatedSource": "Virtual controller",
-   "hardwareValidated": "NO"
-  },
-  {
-   "tag": "AO_SpeedRef",
-   "signalClass": "AO",
-   "iecType": "REAL",
-   "meaning": "Drive speed reference",
-   "default": 0,
-   "unit": "m/s",
    "simulatedSource": "Virtual controller",
    "hardwareValidated": "NO"
   }

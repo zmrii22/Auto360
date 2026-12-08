@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
-import { Circle, CirclePause, Clock3, Hand, OctagonAlert, Play, Square, ChevronsDown } from 'lucide-react';
-import type { AlarmSeverity, MachineMode, MachineState } from '@autoline/contracts';
+import { ChevronsDown, Circle, CircleCheck, Clock3, Hand, Loader, OctagonAlert, OctagonX, Pause, Play, RotateCcw, Square, Wrench, Factory } from 'lucide-react';
+import type { AlarmSeverity, MachineMode, PackMLState } from '@autoline/contracts';
+import { DISPLAY_EPOCH_MS } from '@autoline/simulation';
 
 export function Plate(props: { title: string; aside?: ReactNode; children: ReactNode; flush?: boolean; id?: string; className?: string }) {
   const headId = props.id ? `${props.id}-h` : undefined;
@@ -69,25 +70,56 @@ export function Btn(p: BtnProps) {
   );
 }
 
-const STATE_ICON: Record<MachineState, ReactNode> = {
-  IDLE: <Square size={13} strokeWidth={2.4} aria-hidden />,
-  PRECHECK: <Clock3 size={13} strokeWidth={2.4} aria-hidden />,
-  RUNNING: <Play size={13} strokeWidth={2.4} aria-hidden />,
-  STOPPING: <ChevronsDown size={13} strokeWidth={2.4} aria-hidden />,
-  FAULT: <OctagonAlert size={13} strokeWidth={2.4} aria-hidden />,
+type Tone = 't-run' | 't-warn' | 't-fault' | 't-idle';
+
+/** PackML state → tone (colour) and icon (shape). The state name is always shown as text. */
+export const STATE_TONE: Record<PackMLState, Tone> = {
+  STOPPED: 't-idle',
+  RESETTING: 't-warn',
+  IDLE: 't-idle',
+  STARTING: 't-warn',
+  EXECUTE: 't-run',
+  HOLDING: 't-warn',
+  HELD: 't-warn',
+  UNHOLDING: 't-warn',
+  SUSPENDED: 't-warn',
+  COMPLETING: 't-run',
+  COMPLETE: 't-idle',
+  STOPPING: 't-warn',
+  ABORTING: 't-fault',
+  ABORTED: 't-fault',
+  CLEARING: 't-warn',
 };
 
-export function StateMark({ state, big }: { state: MachineState; big?: boolean }) {
+const STATE_ICON: Record<PackMLState, ReactNode> = {
+  STOPPED: <Square size={13} strokeWidth={2.4} aria-hidden />,
+  RESETTING: <RotateCcw size={13} strokeWidth={2.4} aria-hidden />,
+  IDLE: <Circle size={13} strokeWidth={2.4} aria-hidden />,
+  STARTING: <Clock3 size={13} strokeWidth={2.4} aria-hidden />,
+  EXECUTE: <Play size={13} strokeWidth={2.4} aria-hidden />,
+  HOLDING: <Pause size={13} strokeWidth={2.4} aria-hidden />,
+  HELD: <Pause size={13} strokeWidth={2.4} aria-hidden />,
+  UNHOLDING: <Clock3 size={13} strokeWidth={2.4} aria-hidden />,
+  SUSPENDED: <Hand size={13} strokeWidth={2.4} aria-hidden />,
+  COMPLETING: <ChevronsDown size={13} strokeWidth={2.4} aria-hidden />,
+  COMPLETE: <CircleCheck size={13} strokeWidth={2.4} aria-hidden />,
+  STOPPING: <ChevronsDown size={13} strokeWidth={2.4} aria-hidden />,
+  ABORTING: <OctagonX size={13} strokeWidth={2.4} aria-hidden />,
+  ABORTED: <OctagonAlert size={13} strokeWidth={2.4} aria-hidden />,
+  CLEARING: <Loader size={13} strokeWidth={2.4} aria-hidden />,
+};
+
+export function StateMark({ state, big }: { state: PackMLState; big?: boolean }) {
   if (big) {
     return (
-      <span className={`big-state ${state}`} data-testid="machine-state">
+      <span className={`big-state ${STATE_TONE[state]}`} data-testid="machine-state">
         {STATE_ICON[state]}
         {state}
       </span>
     );
   }
   return (
-    <span className={`state ${state}`}>
+    <span className={`state ${STATE_TONE[state]}`}>
       {STATE_ICON[state]}
       {state}
     </span>
@@ -96,8 +128,8 @@ export function StateMark({ state, big }: { state: MachineState; big?: boolean }
 
 export function ModeMark({ mode }: { mode: MachineMode }) {
   return (
-    <span className={`state ${mode === 'MANUAL' ? 'MANUAL' : 'IDLE'}`} data-testid="machine-mode">
-      {mode === 'MANUAL' ? <Hand size={13} aria-hidden /> : <CirclePause size={13} aria-hidden />}
+    <span className={`state ${mode === 'MAINTENANCE' ? 't-maint' : 't-idle'}`} data-testid="machine-mode">
+      {mode === 'MAINTENANCE' ? <Wrench size={13} aria-hidden /> : <Factory size={13} aria-hidden />}
       {mode}
     </span>
   );
@@ -141,6 +173,7 @@ export function Dot({ on }: { on: boolean }) {
   return <Circle size={9} fill={on ? 'currentColor' : 'none'} aria-hidden />;
 }
 
+/** Elapsed simulation time, hh:mm:ss.t */
 export function fmtTime(ms: number): string {
   const s = Math.floor(ms / 1000);
   const h = Math.floor(s / 3600);
@@ -150,9 +183,18 @@ export function fmtTime(ms: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${frac}`;
 }
 
+/** Record timestamp on the simulated clock: YYYY-MM-DD hh:mm:ss (UTC, display only). */
+export function fmtStamp(ms: number): string {
+  return new Date(DISPLAY_EPOCH_MS + ms).toISOString().replace('T', ' ').slice(0, 19);
+}
+
 export function fmtVal(v: boolean | number, digits = 3): string {
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
   return Number.isInteger(v) ? String(v) : v.toFixed(digits);
+}
+
+export function pct(v: number, digits = 1): string {
+  return `${(v * 100).toFixed(digits)} %`;
 }
 
 export function download(name: string, content: string, type: string): void {

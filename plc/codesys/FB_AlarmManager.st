@@ -1,137 +1,155 @@
 (* =====================================================================
-   AutoLine 360 - FB_AlarmManager
+   AutoLine 360 - OLF-4 - FB_AlarmManager
    STATUS: NOT COMPILER VERIFIED. PLC_RUNTIME_VALIDATION=NOT_VERIFIED.
    Mirrors: packages/controller/src/alarm-manager.ts
 
-   ISA-18.2 style lifecycle per alarm code:
-     level alarms   : axCondition[i] TRUE -> present+active+unacked;
-                      condition FALSE     -> active cleared (stays listed).
-     detection events: axEvent[i] pulse   -> present, inactive, unacked
-                      (jam, diverter timeout, missed exit, precheck...).
-   Non-latching alarms leave the list once inactive AND acknowledged.
-   Latching alarms leave the list only on xReset, and only if inactive AND
-   acknowledged; xResetAllowed tells the sequence whether RESET may proceed.
-   ===================================================================== *)
+   ISA-18.2-style states:
+     active+unacked -> active+acked -> (condition clears) -> normal
+     active+unacked -> cleared+unacked (RTN unacknowledged) -> acked -> normal
+   Latching alarms stay listed after RTN + ack until reset by action group
+   (RESET: all; CLEAR: ABORT group; UNHOLD: HOLD group).
 
+   Level alarms: axCond[i] is evaluated every scan.
+   Event alarms: axEvent[i] raises once (no persistent condition).
+   ===================================================================== *)
 FUNCTION_BLOCK FB_AlarmManager
 VAR_INPUT
-    axCondition    : ARRAY[1..14] OF BOOL;   (* level conditions, this scan *)
-    axEvent        : ARRAY[1..14] OF BOOL;   (* one-scan detection pulses *)
-    xAcknowledgeAll: BOOL;                   (* one-scan *)
-    xReset         : BOOL;                   (* one-scan; only acted on when xResetAllowed *)
-    udiNowMs       : UDINT;
+    axCond        : ARRAY[1..22] OF BOOL;
+    axEvent       : ARRAY[1..22] OF BOOL;   (* cleared by the caller after each scan *)
+    xAckAll       : BOOL;
+    eAckOne       : E_AlarmCode;
+    xReset        : BOOL;                   (* pulse *)
+    eResetAction  : E_AlarmAction;          (* NONE = every action group *)
+    udiNowMs      : UDINT;
 END_VAR
 VAR_OUTPUT
-    axPresent         : ARRAY[1..14] OF BOOL;
-    axUnacked         : ARRAY[1..14] OF BOOL;
-    xTripping         : BOOL;   (* any machine-tripping alarm listed *)
-    xResetAllowed     : BOOL;   (* no latching alarm still active or unacked *)
-    xHighPresent      : BOOL;   (* CRITICAL/HIGH listed -> red lamp *)
-    xUnackedMediumUp  : BOOL;   (* unacked MEDIUM or worse -> buzzer *)
-    xPurgeTracking    : BOOL;   (* one-scan: reset removed a tracking-integrity alarm *)
-    eFirstTrip        : E_AlarmCode;
+    astInst          : ARRAY[1..22] OF ST_AlarmInstance;
+    eAbortRaised     : E_AlarmCode;   (* first ABORT alarm raised this scan, else NONE *)
+    eHoldRaised      : E_AlarmCode;
+    xAbortPresent    : BOOL;          (* any ABORT alarm listed *)
+    xAbortBlocker    : BOOL;          (* latched ABORT alarm active or unacked *)
+    xHoldBlocker     : BOOL;
+    xAnyBlocker      : BOOL;
+    eFirstBlocker    : E_AlarmCode;
+    xHighPresent     : BOOL;          (* severity HIGH or worse listed *)
+    xUnackedMedium   : BOOL;          (* horn: MEDIUM or worse unacked *)
+    uiAcked          : UINT;          (* number acknowledged this scan *)
 END_VAR
 VAR
-    aInst : ARRAY[1..14] OF ST_AlarmInstance;
-    aDef  : ARRAY[1..14] OF ST_AlarmDef := [
-        (eSeverity := E_AlarmSeverity.SEV_CRITICAL, xTripsMachine := TRUE,  xLatching := TRUE,  xInvalidatesTracking := FALSE), (* 001 *)
-        (eSeverity := E_AlarmSeverity.SEV_CRITICAL, xTripsMachine := TRUE,  xLatching := TRUE,  xInvalidatesTracking := FALSE), (* 002 *)
-        (eSeverity := E_AlarmSeverity.SEV_CRITICAL, xTripsMachine := TRUE,  xLatching := TRUE,  xInvalidatesTracking := FALSE), (* 003 *)
-        (eSeverity := E_AlarmSeverity.SEV_HIGH,     xTripsMachine := TRUE,  xLatching := TRUE,  xInvalidatesTracking := FALSE), (* 004 *)
-        (eSeverity := E_AlarmSeverity.SEV_HIGH,     xTripsMachine := TRUE,  xLatching := TRUE,  xInvalidatesTracking := TRUE),  (* 005 *)
-        (eSeverity := E_AlarmSeverity.SEV_HIGH,     xTripsMachine := TRUE,  xLatching := TRUE,  xInvalidatesTracking := TRUE),  (* 006 *)
-        (eSeverity := E_AlarmSeverity.SEV_HIGH,     xTripsMachine := TRUE,  xLatching := TRUE,  xInvalidatesTracking := TRUE),  (* 007 *)
-        (eSeverity := E_AlarmSeverity.SEV_MEDIUM,   xTripsMachine := FALSE, xLatching := FALSE, xInvalidatesTracking := FALSE), (* 008 *)
-        (eSeverity := E_AlarmSeverity.SEV_CRITICAL, xTripsMachine := TRUE,  xLatching := TRUE,  xInvalidatesTracking := FALSE), (* 009 *)
-        (eSeverity := E_AlarmSeverity.SEV_WARNING,  xTripsMachine := FALSE, xLatching := FALSE, xInvalidatesTracking := FALSE), (* 010 *)
-        (eSeverity := E_AlarmSeverity.SEV_HIGH,     xTripsMachine := TRUE,  xLatching := TRUE,  xInvalidatesTracking := TRUE),  (* 011 *)
-        (eSeverity := E_AlarmSeverity.SEV_WARNING,  xTripsMachine := FALSE, xLatching := FALSE, xInvalidatesTracking := FALSE), (* 012 *)
-        (eSeverity := E_AlarmSeverity.SEV_HIGH,     xTripsMachine := TRUE,  xLatching := TRUE,  xInvalidatesTracking := FALSE), (* 013 *)
-        (eSeverity := E_AlarmSeverity.SEV_WARNING,  xTripsMachine := FALSE, xLatching := FALSE, xInvalidatesTracking := FALSE)  (* 014 *)
+    i      : INT;
+    xRaise : BOOL;
+    {attribute 'init_on_onlchange'}
+    astDef : ARRAY[1..22] OF ST_AlarmDef := [
+        (eSeverity := E_AlarmSeverity.CRITICAL, eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := TRUE),   (* 001 E-stop *)
+        (eSeverity := E_AlarmSeverity.CRITICAL, eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := TRUE),   (* 002 door *)
+        (eSeverity := E_AlarmSeverity.CRITICAL, eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := TRUE),   (* 003 servo *)
+        (eSeverity := E_AlarmSeverity.HIGH,     eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := FALSE),  (* 004 index timeout *)
+        (eSeverity := E_AlarmSeverity.HIGH,     eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := TRUE),   (* 005 air *)
+        (eSeverity := E_AlarmSeverity.HIGH,     eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := FALSE),  (* 006 nozzle beam *)
+        (eSeverity := E_AlarmSeverity.HIGH,     eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := FALSE),  (* 007 capper *)
+        (eSeverity := E_AlarmSeverity.CRITICAL, eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := FALSE),  (* 008 reject not verified *)
+        (eSeverity := E_AlarmSeverity.HIGH,     eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := FALSE),  (* 009 outfeed count *)
+        (eSeverity := E_AlarmSeverity.HIGH,     eAction := E_AlarmAction.HOLD,    xLatching := TRUE,  xLevel := FALSE),  (* 010 consecutive rejects *)
+        (eSeverity := E_AlarmSeverity.HIGH,     eAction := E_AlarmAction.HOLD,    xLatching := TRUE,  xLevel := FALSE),  (* 011 correction limit *)
+        (eSeverity := E_AlarmSeverity.WARNING,  eAction := E_AlarmAction.NONE,    xLatching := FALSE, xLevel := TRUE),   (* 012 tank low *)
+        (eSeverity := E_AlarmSeverity.MEDIUM,   eAction := E_AlarmAction.SUSPEND, xLatching := FALSE, xLevel := TRUE),   (* 013 tank low-low *)
+        (eSeverity := E_AlarmSeverity.WARNING,  eAction := E_AlarmAction.SUSPEND, xLatching := FALSE, xLevel := TRUE),   (* 014 starved *)
+        (eSeverity := E_AlarmSeverity.WARNING,  eAction := E_AlarmAction.SUSPEND, xLatching := FALSE, xLevel := TRUE),   (* 015 outfeed full *)
+        (eSeverity := E_AlarmSeverity.MEDIUM,   eAction := E_AlarmAction.SUSPEND, xLatching := FALSE, xLevel := TRUE),   (* 016 caps *)
+        (eSeverity := E_AlarmSeverity.HIGH,     eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := TRUE),   (* 017 load cell *)
+        (eSeverity := E_AlarmSeverity.MEDIUM,   eAction := E_AlarmAction.HOLD,    xLatching := TRUE,  xLevel := TRUE),   (* 018 bottle down *)
+        (eSeverity := E_AlarmSeverity.HIGH,     eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := TRUE),   (* 019 vision *)
+        (eSeverity := E_AlarmSeverity.WARNING,  eAction := E_AlarmAction.NONE,    xLatching := FALSE, xLevel := FALSE),  (* 020 setting rejected *)
+        (eSeverity := E_AlarmSeverity.HIGH,     eAction := E_AlarmAction.ABORT,   xLatching := TRUE,  xLevel := TRUE),   (* 021 pump *)
+        (eSeverity := E_AlarmSeverity.HIGH,     eAction := E_AlarmAction.NONE,    xLatching := TRUE,  xLevel := FALSE)   (* 022 start check *)
     ];
-    i : USINT;
 END_VAR
 
-xPurgeTracking := FALSE;
+eAbortRaised := E_AlarmCode.NONE;
+eHoldRaised := E_AlarmCode.NONE;
+uiAcked := 0;
 
-(* 1. Level conditions and detection events. *)
-FOR i := 1 TO 14 DO
-    IF axCondition[i] THEN
-        IF NOT aInst[i].xPresent OR NOT aInst[i].xActive THEN
-            aInst[i].xPresent := TRUE;
-            aInst[i].xActive := TRUE;
-            aInst[i].xAcknowledged := FALSE;
-            aInst[i].udiRaisedMs := udiNowMs;
-            aInst[i].uiOccurrences := aInst[i].uiOccurrences + 1;
+(* 1. evaluate level conditions and event pulses *)
+FOR i := 1 TO 22 DO
+    xRaise := FALSE;
+    IF astDef[i].xLevel THEN
+        IF axCond[i] THEN
+            IF NOT astInst[i].xPresent OR NOT astInst[i].xActive THEN
+                xRaise := TRUE;
+                astInst[i].xActive := TRUE;
+            END_IF;
+        ELSIF astInst[i].xActive THEN
+            astInst[i].xActive := FALSE;            (* return to normal, may still be unacked *)
         END_IF;
-    ELSIF aInst[i].xActive THEN
-        aInst[i].xActive := FALSE;   (* return to normal; stays listed until ack (and reset if latching) *)
     END_IF;
-
     IF axEvent[i] THEN
-        aInst[i].xPresent := TRUE;
-        aInst[i].xAcknowledged := FALSE;
-        aInst[i].udiRaisedMs := udiNowMs;
-        aInst[i].uiOccurrences := aInst[i].uiOccurrences + 1;
+        xRaise := TRUE;                             (* event: listed, inactive, unacked *)
+    END_IF;
+    IF xRaise THEN
+        IF NOT astInst[i].xPresent THEN
+            astInst[i].udiOccurrences := 0;
+        END_IF;
+        astInst[i].xPresent := TRUE;
+        astInst[i].xAcked := FALSE;
+        astInst[i].udiRaisedMs := udiNowMs;
+        astInst[i].udiOccurrences := astInst[i].udiOccurrences + 1;
+        IF astDef[i].eAction = E_AlarmAction.ABORT AND eAbortRaised = E_AlarmCode.NONE THEN
+            eAbortRaised := TO_USINT(i);
+        ELSIF astDef[i].eAction = E_AlarmAction.HOLD AND eHoldRaised = E_AlarmCode.NONE THEN
+            eHoldRaised := TO_USINT(i);
+        END_IF;
     END_IF;
 END_FOR;
 
-(* 2. Acknowledge (does NOT reset). *)
-IF xAcknowledgeAll THEN
-    FOR i := 1 TO 14 DO
-        IF aInst[i].xPresent THEN
-            aInst[i].xAcknowledged := TRUE;
+(* 2. acknowledge *)
+FOR i := 1 TO 22 DO
+    IF astInst[i].xPresent AND NOT astInst[i].xAcked AND (xAckAll OR TO_INT(eAckOne) = i) THEN
+        astInst[i].xAcked := TRUE;
+        uiAcked := uiAcked + 1;
+    END_IF;
+END_FOR;
+
+(* 3. reset latched alarms of the requested action group that are cleared and acked *)
+IF xReset THEN
+    FOR i := 1 TO 22 DO
+        IF astInst[i].xPresent AND astDef[i].xLatching AND NOT astInst[i].xActive AND astInst[i].xAcked
+           AND (eResetAction = E_AlarmAction.NONE OR astDef[i].eAction = eResetAction) THEN
+            astInst[i].xPresent := FALSE;
         END_IF;
     END_FOR;
 END_IF;
 
-(* 3. Non-latching alarms leave once inactive and acknowledged. *)
-FOR i := 1 TO 14 DO
-    IF aInst[i].xPresent AND NOT aDef[i].xLatching AND NOT aInst[i].xActive AND aInst[i].xAcknowledged THEN
-        aInst[i].xPresent := FALSE;
+(* 4. non-latching alarms leave the list when normal and acknowledged *)
+FOR i := 1 TO 22 DO
+    IF astInst[i].xPresent AND NOT astDef[i].xLatching AND NOT astInst[i].xActive AND astInst[i].xAcked THEN
+        astInst[i].xPresent := FALSE;
     END_IF;
 END_FOR;
 
-(* 4. Reset permission: every latching alarm must be inactive and acknowledged. *)
-xResetAllowed := TRUE;
-FOR i := 1 TO 14 DO
-    IF aInst[i].xPresent AND aDef[i].xLatching AND (aInst[i].xActive OR NOT aInst[i].xAcknowledged) THEN
-        xResetAllowed := FALSE;
-    END_IF;
-END_FOR;
-
-(* 5. Reset removes cleared + acknowledged latching alarms. *)
-IF xReset AND xResetAllowed THEN
-    FOR i := 1 TO 14 DO
-        IF aInst[i].xPresent AND aDef[i].xLatching THEN
-            IF aDef[i].xInvalidatesTracking THEN
-                xPurgeTracking := TRUE;
-            END_IF;
-            aInst[i].xPresent := FALSE;
+(* 5. summaries *)
+xAbortPresent := FALSE; xAbortBlocker := FALSE; xHoldBlocker := FALSE; xAnyBlocker := FALSE;
+xHighPresent := FALSE; xUnackedMedium := FALSE; eFirstBlocker := E_AlarmCode.NONE;
+FOR i := 1 TO 22 DO
+    IF astInst[i].xPresent THEN
+        IF astDef[i].eAction = E_AlarmAction.ABORT THEN
+            xAbortPresent := TRUE;
         END_IF;
-    END_FOR;
-END_IF;
-
-(* 6. Summary outputs. *)
-xTripping := FALSE;
-xHighPresent := FALSE;
-xUnackedMediumUp := FALSE;
-eFirstTrip := E_AlarmCode.ALM_NONE;
-FOR i := 1 TO 14 DO
-    axPresent[i] := aInst[i].xPresent;
-    axUnacked[i] := aInst[i].xPresent AND NOT aInst[i].xAcknowledged;
-    IF aInst[i].xPresent THEN
-        IF aDef[i].xTripsMachine THEN
-            xTripping := TRUE;
-            IF eFirstTrip = E_AlarmCode.ALM_NONE THEN
-                eFirstTrip := TO_USINT(i);
+        IF astDef[i].xLatching AND (astInst[i].xActive OR NOT astInst[i].xAcked) THEN
+            xAnyBlocker := TRUE;
+            IF eFirstBlocker = E_AlarmCode.NONE THEN
+                eFirstBlocker := TO_USINT(i);
+            END_IF;
+            IF astDef[i].eAction = E_AlarmAction.ABORT THEN
+                xAbortBlocker := TRUE;
+            ELSIF astDef[i].eAction = E_AlarmAction.HOLD THEN
+                xHoldBlocker := TRUE;
             END_IF;
         END_IF;
-        IF aDef[i].eSeverity <= E_AlarmSeverity.SEV_HIGH THEN
+        IF astDef[i].eSeverity <= E_AlarmSeverity.HIGH THEN
             xHighPresent := TRUE;
         END_IF;
-        IF axUnacked[i] AND aDef[i].eSeverity <= E_AlarmSeverity.SEV_MEDIUM THEN
-            xUnackedMediumUp := TRUE;
+        IF NOT astInst[i].xAcked AND astDef[i].eSeverity <= E_AlarmSeverity.MEDIUM THEN
+            xUnackedMedium := TRUE;
         END_IF;
     END_IF;
 END_FOR;

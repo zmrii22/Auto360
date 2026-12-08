@@ -1,6 +1,6 @@
 {
-  "format": "autoline360-modbus-map",
-  "mappingVersion": "0.2.0",
+  "format": "olf4-modbus-map",
+  "mappingVersion": "1.0.0",
   "status": "EXAMPLE_ONLY_NOT_TESTED",
   "bridgeEnabledByDefault": false,
   "bindHost": "127.0.0.1",
@@ -9,9 +9,11 @@
   "commandsEnabledByDefault": false,
   "notes": [
     "Example only. No bridge is shipped or running in this project, and nothing has been tested against a device.",
-    "Offsets are ZERO-BASED PDU offsets. Vendor tools often display 1-based or 0xxxx/1xxxx/3xxxx/4xxxx notation; convert explicitly and record it in the vendor validation checklist (docs/09-COMMUNICATIONS.md).",
+    "Generated from plc/io_dictionary.json; regenerate rather than edit by hand.",
+    "Offsets are ZERO-BASED PDU offsets. Vendor tools often display 1-based or 0xxxx/1xxxx/3xxxx/4xxxx notation; convert explicitly and record it (docs/09-COMMUNICATIONS.md).",
     "32-bit values use two consecutive registers. Word order must be confirmed per device; it is stated per entry, never assumed in domain logic.",
-    "Writes to coils are deliberately absent: outputs are owned by the controller. Commands go through validated holding-register pulses only, and only when a qualified engineer enables them."
+    "Writes to coils are deliberately absent: outputs are owned by the controller. Commands go through one validated holding-register word, disabled by default.",
+    "Login, roles, e-signatures and the audit trail live in the SCADA/MES layer. A bridge must never let a remote client bypass them; xSessionActive is written only by that layer."
   ],
   "addressing": {
     "base": "ZERO_BASED_PDU",
@@ -20,47 +22,468 @@
     "defaultWordOrder": "HIGH_WORD_FIRST"
   },
   "discreteInputs": [
-    { "tag": "DI_EStopHealthy", "offset": 0 },
-    { "tag": "DI_GuardHealthy", "offset": 1 },
-    { "tag": "DI_AirHealthy", "offset": 2 },
-    { "tag": "DI_DriveReady", "offset": 3 },
-    { "tag": "DI_DriveFault", "offset": 4 },
-    { "tag": "DI_PE_Entry", "offset": 5 },
-    { "tag": "DI_PE_Classify", "offset": 6 },
-    { "tag": "DI_ClassA", "offset": 7 },
-    { "tag": "DI_ClassB", "offset": 8 },
-    { "tag": "DI_PE_ExitA", "offset": 9 },
-    { "tag": "DI_PE_ExitB", "offset": 10 },
-    { "tag": "DI_PE_Reject", "offset": 11 },
-    { "tag": "DI_DivA_Home", "offset": 12 },
-    { "tag": "DI_DivA_Extended", "offset": 13 },
-    { "tag": "DI_DivB_Home", "offset": 14 },
-    { "tag": "DI_DivB_Extended", "offset": 15 },
-    { "tag": "DI_LaneA_Full", "offset": 16 },
-    { "tag": "DI_LaneB_Full", "offset": 17 }
+    {
+      "tag": "DI_StartPB",
+      "offset": 0
+    },
+    {
+      "tag": "DI_StopPB",
+      "offset": 1
+    },
+    {
+      "tag": "DI_ResetPB",
+      "offset": 2
+    },
+    {
+      "tag": "DI_EStopHealthy",
+      "offset": 3
+    },
+    {
+      "tag": "DI_DoorsClosed",
+      "offset": 4
+    },
+    {
+      "tag": "DI_AirHealthy",
+      "offset": 5
+    },
+    {
+      "tag": "DI_IndexServoReady",
+      "offset": 6
+    },
+    {
+      "tag": "DI_IndexServoFault",
+      "offset": 7
+    },
+    {
+      "tag": "DI_IndexInPosition",
+      "offset": 8
+    },
+    {
+      "tag": "DI_NozzleBeamUp",
+      "offset": 9
+    },
+    {
+      "tag": "DI_NozzleBeamDown",
+      "offset": 10
+    },
+    {
+      "tag": "DI_PumpReady",
+      "offset": 11
+    },
+    {
+      "tag": "DI_PumpBusy_1",
+      "offset": 12
+    },
+    {
+      "tag": "DI_PumpBusy_2",
+      "offset": 13
+    },
+    {
+      "tag": "DI_PumpBusy_3",
+      "offset": 14
+    },
+    {
+      "tag": "DI_PumpBusy_4",
+      "offset": 15
+    },
+    {
+      "tag": "DI_CapperUp",
+      "offset": 16
+    },
+    {
+      "tag": "DI_CapperDown",
+      "offset": 17
+    },
+    {
+      "tag": "DI_CapChuteOK",
+      "offset": 18
+    },
+    {
+      "tag": "DI_InfeedBottlesOK",
+      "offset": 19
+    },
+    {
+      "tag": "DI_BottlePresent_1",
+      "offset": 20
+    },
+    {
+      "tag": "DI_BottlePresent_2",
+      "offset": 21
+    },
+    {
+      "tag": "DI_BottlePresent_3",
+      "offset": 22
+    },
+    {
+      "tag": "DI_BottlePresent_4",
+      "offset": 23
+    },
+    {
+      "tag": "DI_BottleDown",
+      "offset": 24
+    },
+    {
+      "tag": "DI_TankLow",
+      "offset": 25
+    },
+    {
+      "tag": "DI_TankLowLow",
+      "offset": 26
+    },
+    {
+      "tag": "DI_VisionReady",
+      "offset": 27
+    },
+    {
+      "tag": "DI_VisCapOK_1",
+      "offset": 28
+    },
+    {
+      "tag": "DI_VisCapOK_2",
+      "offset": 29
+    },
+    {
+      "tag": "DI_VisCapOK_3",
+      "offset": 30
+    },
+    {
+      "tag": "DI_VisCapOK_4",
+      "offset": 31
+    },
+    {
+      "tag": "DI_RejectPushersHome",
+      "offset": 32
+    },
+    {
+      "tag": "DI_RejectConfirm",
+      "offset": 33
+    },
+    {
+      "tag": "DI_OutfeedCount",
+      "offset": 34
+    },
+    {
+      "tag": "DI_OutfeedFull",
+      "offset": 35
+    }
   ],
   "coilsReadOnlyStatus": [
-    { "tag": "DO_ConveyorRun", "offset": 0, "access": "READ" },
-    { "tag": "DO_FeederEnable", "offset": 1, "access": "READ" },
-    { "tag": "DO_DivA_Extend", "offset": 2, "access": "READ" },
-    { "tag": "DO_DivB_Extend", "offset": 3, "access": "READ" },
-    { "tag": "DO_LampGreen", "offset": 4, "access": "READ" },
-    { "tag": "DO_LampAmber", "offset": 5, "access": "READ" },
-    { "tag": "DO_LampRed", "offset": 6, "access": "READ" },
-    { "tag": "DO_Buzzer", "offset": 7, "access": "READ" }
+    {
+      "tag": "DO_IndexStart",
+      "offset": 0,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_NozzleDive",
+      "offset": 1,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_PumpDose_1",
+      "offset": 2,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_PumpDose_2",
+      "offset": 3,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_PumpDose_3",
+      "offset": 4,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_PumpDose_4",
+      "offset": 5,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_CapperDown",
+      "offset": 6,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_CapperSpin",
+      "offset": 7,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_RejectPush_1",
+      "offset": 8,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_RejectPush_2",
+      "offset": 9,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_RejectPush_3",
+      "offset": 10,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_RejectPush_4",
+      "offset": 11,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_InfeedEnable",
+      "offset": 12,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_OutfeedRun",
+      "offset": 13,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_TankInletValve",
+      "offset": 14,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_LampGreen",
+      "offset": 15,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_LampAmber",
+      "offset": 16,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_LampRed",
+      "offset": 17,
+      "access": "READ"
+    },
+    {
+      "tag": "DO_Buzzer",
+      "offset": 18,
+      "access": "READ"
+    }
   ],
   "inputRegisters": [
-    { "tag": "AI_ActualSpeed", "offset": 0, "count": 2, "type": "REAL", "unit": "m/s", "wordOrder": "HIGH_WORD_FIRST" },
-    { "tag": "AI_EncoderPulses", "offset": 2, "count": 2, "type": "DINT", "unit": "pulses", "wordOrder": "HIGH_WORD_FIRST" },
-    { "tag": "AO_SpeedRef", "offset": 4, "count": 2, "type": "REAL", "unit": "m/s", "wordOrder": "HIGH_WORD_FIRST" },
-    { "tag": "HMI_State", "offset": 6, "count": 1, "type": "USINT", "enum": "E_MachineState" },
-    { "tag": "HMI_FirstFault", "offset": 7, "count": 1, "type": "USINT", "enum": "E_AlarmCode" },
-    { "tag": "HMI_CountA", "offset": 8, "count": 2, "type": "UDINT", "wordOrder": "HIGH_WORD_FIRST" },
-    { "tag": "HMI_CountB", "offset": 10, "count": 2, "type": "UDINT", "wordOrder": "HIGH_WORD_FIRST" },
-    { "tag": "HMI_CountReject", "offset": 12, "count": 2, "type": "UDINT", "wordOrder": "HIGH_WORD_FIRST" }
+    {
+      "tag": "AI_TareIn_1",
+      "offset": 0,
+      "count": 2,
+      "type": "REAL",
+      "unit": "g",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_TareIn_2",
+      "offset": 2,
+      "count": 2,
+      "type": "REAL",
+      "unit": "g",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_TareIn_3",
+      "offset": 4,
+      "count": 2,
+      "type": "REAL",
+      "unit": "g",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_TareIn_4",
+      "offset": 6,
+      "count": 2,
+      "type": "REAL",
+      "unit": "g",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_Gross_1",
+      "offset": 8,
+      "count": 2,
+      "type": "REAL",
+      "unit": "g",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_Gross_2",
+      "offset": 10,
+      "count": 2,
+      "type": "REAL",
+      "unit": "g",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_Gross_3",
+      "offset": 12,
+      "count": 2,
+      "type": "REAL",
+      "unit": "g",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_Gross_4",
+      "offset": 14,
+      "count": 2,
+      "type": "REAL",
+      "unit": "g",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_CapTorque_1",
+      "offset": 16,
+      "count": 2,
+      "type": "REAL",
+      "unit": "N·cm",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_CapTorque_2",
+      "offset": 18,
+      "count": 2,
+      "type": "REAL",
+      "unit": "N·cm",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_CapTorque_3",
+      "offset": 20,
+      "count": 2,
+      "type": "REAL",
+      "unit": "N·cm",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_CapTorque_4",
+      "offset": 22,
+      "count": 2,
+      "type": "REAL",
+      "unit": "N·cm",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AI_TankLevel",
+      "offset": 24,
+      "count": 2,
+      "type": "REAL",
+      "unit": "%",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AO_PumpVolume_1",
+      "offset": 26,
+      "count": 2,
+      "type": "REAL",
+      "unit": "mL",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AO_PumpVolume_2",
+      "offset": 28,
+      "count": 2,
+      "type": "REAL",
+      "unit": "mL",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AO_PumpVolume_3",
+      "offset": 30,
+      "count": 2,
+      "type": "REAL",
+      "unit": "mL",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "AO_PumpVolume_4",
+      "offset": 32,
+      "count": 2,
+      "type": "REAL",
+      "unit": "mL",
+      "wordOrder": "HIGH_WORD_FIRST"
+    },
+    {
+      "tag": "GVL_HMI.eState",
+      "count": 1,
+      "type": "USINT",
+      "enum": "E_PackMLState (PackML state numbers)",
+      "offset": 34
+    },
+    {
+      "tag": "GVL_HMI.eMode",
+      "count": 1,
+      "type": "USINT",
+      "enum": "E_MachineMode",
+      "offset": 35
+    },
+    {
+      "tag": "GVL_HMI.eStep",
+      "count": 1,
+      "type": "USINT",
+      "enum": "E_CycleStep",
+      "offset": 36
+    },
+    {
+      "tag": "GVL_HMI.eFirstAbort",
+      "count": 1,
+      "type": "USINT",
+      "enum": "E_AlarmCode",
+      "offset": 37
+    },
+    {
+      "tag": "GVL_HMI.stCounters.udiLoaded",
+      "count": 2,
+      "type": "UDINT",
+      "wordOrder": "HIGH_WORD_FIRST",
+      "offset": 38
+    },
+    {
+      "tag": "GVL_HMI.stCounters.udiGood",
+      "count": 2,
+      "type": "UDINT",
+      "wordOrder": "HIGH_WORD_FIRST",
+      "offset": 40
+    },
+    {
+      "tag": "GVL_HMI.stCounters.udiRejected",
+      "count": 2,
+      "type": "UDINT",
+      "wordOrder": "HIGH_WORD_FIRST",
+      "offset": 42
+    },
+    {
+      "tag": "GVL_HMI.uiInMachine",
+      "count": 1,
+      "type": "UINT",
+      "offset": 44
+    }
   ],
   "holdingRegisters": [
-    { "tag": "HMI_HeartbeatCounter", "offset": 0, "count": 2, "type": "UDINT", "access": "WRITE", "wordOrder": "HIGH_WORD_FIRST", "note": "Bridge increments at least every 500 ms; PLC raises ALM-009 after 1 s without change." },
-    { "tag": "HMI_CommandWord", "offset": 2, "count": 1, "type": "WORD", "access": "WRITE", "enabledByDefault": false, "bits": { "0": "HMI_StartPulse", "1": "HMI_StopPulse", "2": "HMI_ResetPulse", "3": "HMI_AcknowledgeAlarm" }, "note": "Pulse bits; the PLC clears them after one scan. Disabled unless explicitly approved." }
+    {
+      "tag": "Bridge_Heartbeat",
+      "offset": 0,
+      "count": 2,
+      "type": "UDINT",
+      "access": "WRITE",
+      "wordOrder": "HIGH_WORD_FIRST",
+      "note": "Bridge increments at least every 500 ms. A PLC-side watchdog (not yet in PRG_Main) must drop xSessionActive after 1 s without change."
+    },
+    {
+      "tag": "GVL_HMI command word",
+      "offset": 2,
+      "count": 1,
+      "type": "WORD",
+      "access": "WRITE",
+      "enabledByDefault": false,
+      "bits": {
+        "0": "xCmdStart",
+        "1": "xCmdStop",
+        "2": "xCmdHold",
+        "3": "xCmdUnhold",
+        "4": "xCmdReset",
+        "5": "xCmdClear",
+        "6": "xCmdAckAll"
+      },
+      "note": "Pulse bits; PRG_Main clears them after one scan. Disabled unless explicitly approved. Every command is still checked by PRG_Main."
+    }
   ]
 }

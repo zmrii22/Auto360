@@ -1,95 +1,107 @@
-# 06 · FAT plan and virtual FAT report
+# 06 · Factory acceptance test plan (virtual)
 
-> **Scope: VIRTUAL_SIMULATION_ONLY.** These results come from the TypeScript simulator. They are **not** a factory acceptance test on equipment, not a SAT, and say nothing about a real PLC (`PLC_RUNTIME_VALIDATION=NOT_VERIFIED`).
+> **Scope: VIRTUAL SIMULATION ONLY.** These tests run the TypeScript controller against the simulated plant. They are not a FAT on real equipment and say nothing about the ST code on a PLC (`PLC_RUNTIME_VALIDATION=NOT_VERIFIED`).
 
-## Method
+## 1. Method
 
-- Each scenario builds its own seeded `Simulation` (fixed 20 ms tick), drives it only through commands and plant fault injection, and records assertions.
-- A scenario passes **only if every recorded assertion passed**. There is no manual override.
-- Each result carries the scenario seed, the observed state sequence, the logical trace hash and an evidence ID `EV-<id>-<hash>`.
+- Each scenario is code in [`packages/simulation/src/fat.ts`](../packages/simulation/src/fat.ts): a seed, a list of timed commands and plant faults, and assertions on the controller, plant and GMP state.
+- A scenario is **PASS** only if every assertion passed. One failed assertion makes it **FAIL**; an exception makes it **ERROR**. A scenario that needs a tool that is not available is reported **BLOCKED**, never PASS.
+- The evidence ID is `EV-<scenario>-<trace hash>`. The same code and seed give the same ID, so a rerun can be compared with the record.
+- Run from the command line with `npm run fat:report` (writes `docs/evidence/fat/olf4_fat_report.json` and `olf4_fat_results.csv`), or from the FAT page in the HMI.
 
-## How to run
+## 2. Acceptance criteria
 
-| Route | Command | Output |
-|---|---|---|
-| Unit-test gate | `npm run fat` | Vitest asserts all 18 pass |
-| Evidence files | `npm run fat:report` | `docs/evidence/fat/autoline360_fat_results.csv`, `autoline360_fat_report.json` |
-| In the browser | FAT runner screen → Run all 18 | same data, exportable as CSV/JSON |
-| Browser E2E | `npm run test:e2e` | Playwright runs the FAT screen and checks for 18/18 |
+All 24 scenarios PASS, every URS requirement in [01-SRS.md](01-SRS.md) covered by at least one PASS, and the report labelled virtual-only.
 
-## Results: run of 2026-12-08 (`npm run fat:report`)
+## 3. Scenarios and expected results
 
-| ID | Scenario | Req | Expected | Result | Actual | Evidence |
+| ID | Title | Requirement | Expected |
+|---|---|---|---|
+| FAT-01 | Reset to IDLE | URS-01 PackML state model | STOPPED → RESETTING → IDLE within 1 s; machine homed; amber light while resetting |
+| FAT-02 | Start needs an operator and a batch | URS-12 Access control · URS-14 Batch control | START denied without a session and without a batch; accepted with both; STOP works without a session |
+| FAT-03 | Healthy start and rated output | URS-02 Throughput | STARTING 600 ms then EXECUTE; 160 bottles/min ±5 % at steady state; green light; no alarms |
+| FAT-04 | Fill accuracy over 200 bottles | URS-03 Fill accuracy | Every net weight within tolerance; each nozzle mean within ±0.5 %; Cpk ≥ 1.33 per nozzle |
+| FAT-05 | No bottle, no fill | URS-04 No-bottle-no-fill | A pump is never commanded for an empty slot; no product spilled |
+| FAT-06 | Light bottle rejected at tare-in and not filled | URS-05 Tare check | Rejected TARE, never dosed, confirmed in the reject chute; weight statistics unaffected |
+| FAT-07 | Nozzle drift corrected by weight control | URS-06 Closed-loop fill-weight control | At most 3 underfill rejects; nozzle 3 correction settles near +4 %; no hold; later fills in tolerance |
+| FAT-08 | Missing and slanted caps rejected and verified | URS-07 Cap inspection · URS-08 Reject verification | CAP_TORQUE and CAP_VISION rejects, each confirmed by the reject chute sensor; neither reaches the outfeed |
+| FAT-09 | Reject not verified aborts the line | URS-08 Reject verification | ALM-008 within the 800 ms window; ABORTED; outputs safe; RESET blocked until line clearance; recovery to EXECUTE |
+| FAT-10 | Infeed starved: suspend and resume | URS-09 Upstream / downstream handling | SUSPENDED with ALM-014, no indexing while suspended; back to EXECUTE ~1 s after supply returns |
+| FAT-11 | Outfeed full: suspend | URS-09 Upstream / downstream handling | Outfeed fills, SUSPENDED with ALM-015; resumes when cleared |
+| FAT-12 | Cap chute empty: suspend before capping without caps | URS-09 Upstream / downstream handling | SUSPENDED with ALM-016 before the chute runs dry; no cap-missing rejects; resumes when refilled |
+| FAT-13 | Product tank low and low-low | URS-09 Upstream / downstream handling | ALM-012 warning without stopping; ALM-013 suspends; inlet valve refills and the line resumes |
+| FAT-14 | Guard door opened while running | URS-10 Abort on safety status | ALM-002 and ABORTING in the same scan; outputs safe; CLEAR refused while open; full recovery |
+| FAT-15 | E-stop while running | URS-10 Abort on safety status | ALM-001, ABORTED, red light and horn; no automatic restart after release |
+| FAT-16 | Index jam | URS-11 Motion supervision | ALM-004 after the 1.5 s move timeout; ABORTED; RESETTING completes the partial move; IDLE |
+| FAT-17 | Batch completes and reconciles | URS-14 Batch control · URS-15 Reconciliation | COMPLETING then COMPLETE; good ≥ 100; loaded = good + rejected + cleared; controller counts equal plant counts |
+| FAT-18 | Setpoint changes: role, reason, range, audit | URS-12 Access control · URS-13 Audit trail | Operator denied; short reason denied; valid change applied with old/new/reason audited; out-of-range raises ALM-020 |
+| FAT-19 | Audit trail tamper detection | URS-13 Audit trail | Chain verifies; after the edit verification fails and names entry 3 |
+| FAT-20 | Electronic signatures and release | URS-16 Electronic signatures | Order enforced; password re-entry required; release only by a different supervisor; signature bound to a record hash |
+| FAT-21 | Seeded replay reproduces the run | URS-17 Deterministic simulation | Identical logical hash and counters; no password in the trace |
+| FAT-22 | Hold, bottle down and unhold | URS-01 PackML state model | HOLDING finishes the cycle then HELD; UNHOLD returns to EXECUTE; ALM-018 holds; UNHOLD refused until cleared and acknowledged |
+| FAT-23 | Four consecutive rejects hold the line | URS-06 Closed-loop fill-weight control | Nozzle 3 rejected 4 times in a row; ALM-010 HOLD; HELD |
+| FAT-24 | Maintenance mode and jogs | URS-18 Maintenance functions | Jogs need Supervisor and MAINTENANCE; each jog completes; START refused in MAINTENANCE |
+
+## 4. Results
+
+Executed 2026-12-08T08:26:15.034Z · build `autoline360-olf4@0.1.0 local` · **24/24 PASS**, 0 FAIL, 0 ERROR.
+
+| ID | Status | Assertions | Final state | Seed | Sim time | Evidence ID |
 |---|---|---|---|---|---|---|
-| FAT-01 | Healthy start | FR-002 | PRECHECK then RUNNING; feeder and conveyor enabled | PASS | 9/9 · final RUNNING | `EV-FAT-01-7790e002` |
-| FAT-02 | Normal stop | FR-003 | Feeder off, controlled stop, IDLE | PASS | 7/7 · final IDLE | `EV-FAT-02-1cf8fb2b` |
-| FAT-03 | Class A sorting | FR-007/8/9 | One confirmed A, no duplicates | PASS | 8/8 · final IDLE | `EV-FAT-03-32596408` |
-| FAT-04 | Class B sorting | FR-007/8/9 | One confirmed B, no duplicates | PASS | 8/8 · final IDLE | `EV-FAT-04-608f0a23` |
-| FAT-05 | Unknown class | FR-010 | Reject count +1 | PASS | 8/8 · final IDLE | `EV-FAT-05-e0174ec0` |
-| FAT-06 | 100 seeded items | FR-006/9, NFR-001 | Counts match ground truth; no duplicates | PASS | 11/11 · truth A/B/other 37/43/20 | `EV-FAT-06-1403bddf` |
-| FAT-07 | Conveyor jam | FR-004, FR-014 | ALM-005, outputs off, no auto restart | PASS | 10/10 · recovered to IDLE | `EV-FAT-07-1ee0c20a` |
-| FAT-08 | Drive fault | FR-004/5 | ALM-003, outputs off, latched | PASS | 8/8 · final FAULT [ALM-003] | `EV-FAT-08-a3d4450e` |
-| FAT-09 | Low air | FR-014 | ALM-004, belt stops | PASS | 5/5 · final FAULT [ALM-004] | `EV-FAT-09-c468c405` |
-| FAT-10 | Guard interrupted | FR-004/5 | ALM-002; reset alone does not restart | PASS | 9/9 · restarted only by fresh START | `EV-FAT-10-d7535ffc` |
-| FAT-11 | Photoeye stuck | FR-014 | ALM-006 after 2.5 s dwell | PASS | 5/5 · final FAULT [ALM-006] | `EV-FAT-11-0d9083fd` |
-| FAT-12 | Diverter timeout | FR-014 | ALM-007 naming the actuator | PASS | 6/6 · final FAULT [ALM-007] | `EV-FAT-12-dc28d920` |
-| FAT-13 | Heartbeat stale | FR-014, NFR-005 | Disconnected, safe outputs | PASS | 8/8 · recovered to IDLE | `EV-FAT-13-5aca2a39` |
-| FAT-14 | Held START / double click | FR-002 | One transition only | PASS | 5/5 | `EV-FAT-14-0b5c0822` |
-| FAT-15 | Recovery | FR-005 | RESET → IDLE; fresh START needed | PASS | 5/5 · restarted only by fresh START | `EV-FAT-15-eab459b3` |
-| FAT-16 | Seeded replay | FR-016, NFR-001 | Identical logical trace | PASS | 4/4 · hash 70281ac7 both runs | `EV-FAT-16-c19c8a16` |
-| FAT-17 | Manual jog in AUTO | FR-001, FR-023 | Rejected, no action | PASS | 7/7 | `EV-FAT-17-188a9c74` |
-| FAT-18 | Invalid speed | FR-022 | Rejected with explanation, no state change | PASS | 9/9 · ALM-012 raised | `EV-FAT-18-f5ec1f29` |
+| FAT-01 | PASS | 6/6 | IDLE | 101 | 0.5 s | `EV-FAT-01-74728cf4` |
+| FAT-02 | PASS | 6/6 | STOPPED | 202 | 4.6 s | `EV-FAT-02-94555b0a` |
+| FAT-03 | PASS | 6/6 | EXECUTE | 303 | 46.1 s | `EV-FAT-03-90390bff` |
+| FAT-04 | PASS | 11/11 | COMPLETE | 404 | 87.6 s | `EV-FAT-04-443a12a3` |
+| FAT-05 | PASS | 5/5 | COMPLETE | 505 | 26.1 s | `EV-FAT-05-5548fe53` |
+| FAT-06 | PASS | 6/6 | EXECUTE | 606 | 17.2 s | `EV-FAT-06-20fa998f` |
+| FAT-07 | PASS | 5/5 | EXECUTE | 707 | 81.1 s | `EV-FAT-07-289d9de5` |
+| FAT-08 | PASS | 5/5 | EXECUTE | 808 | 20.2 s | `EV-FAT-08-5555510b` |
+| FAT-09 | PASS | 11/11 | EXECUTE | 909 | 25.1 s | `EV-FAT-09-9466507a` |
+| FAT-10 | PASS | 6/6 | EXECUTE | 1010 | 29.6 s | `EV-FAT-10-61ecfda3` |
+| FAT-11 | PASS | 4/4 | EXECUTE | 1111 | 26.7 s | `EV-FAT-11-84e70858` |
+| FAT-12 | PASS | 4/4 | EXECUTE | 1212 | 21.6 s | `EV-FAT-12-9d1d14fb` |
+| FAT-13 | PASS | 6/6 | EXECUTE | 1313 | 27.3 s | `EV-FAT-13-c0fa9d53` |
+| FAT-14 | PASS | 6/6 | EXECUTE | 1414 | 10.2 s | `EV-FAT-14-731d9b5c` |
+| FAT-15 | PASS | 5/5 | EXECUTE | 1515 | 14.1 s | `EV-FAT-15-5bdddc16` |
+| FAT-16 | PASS | 5/5 | IDLE | 1616 | 10.0 s | `EV-FAT-16-c8508c60` |
+| FAT-17 | PASS | 8/8 | COMPLETE | 1717 | 68.1 s | `EV-FAT-17-0e37421c` |
+| FAT-18 | PASS | 7/7 | EXECUTE | 1818 | 1.1 s | `EV-FAT-18-54b15d3f` |
+| FAT-19 | PASS | 4/4 | STOPPED | 1919 | 6.2 s | `EV-FAT-19-45afb93c` |
+| FAT-20 | PASS | 9/9 | COMPLETE | 2020 | 34.3 s | `EV-FAT-20-62308017` |
+| FAT-21 | PASS | 4/4 | ABORTED | 2121 | 35.3 s | `EV-FAT-21-7e7ae23d` |
+| FAT-22 | PASS | 8/8 | EXECUTE | 2222 | 9.9 s | `EV-FAT-22-2bf07d5c` |
+| FAT-23 | PASS | 4/4 | HELD | 2323 | 19.1 s | `EV-FAT-23-8b2aed14` |
+| FAT-24 | PASS | 11/11 | IDLE | 2424 | 3.9 s | `EV-FAT-24-f6f234bd` |
 
-**18/18 PASS (virtual).** The evidence IDs change whenever the logic changes, because they include the trace hash. Regenerate them with `npm run fat:report`.
+The full assertion list with measured values is in the JSON report.
 
-## Related automated evidence
+## 5. Requirement coverage
 
-- 94 Vitest unit tests, including all 18 FAT scenarios as tests (`packages/*/test`).
-- 7 Playwright browser tests against the production build in Microsoft Edge (`tests/e2e/hmi.spec.ts`):
-  - START, count, STOP
-  - drive fault with refused and accepted RESET
-  - all 9 screens render with no console errors
-  - I/O filter
-  - FAT runner 18/18
-  - mobile layout
-
-## Browser test cases
-
-`tests/e2e/operations.spec.ts`: operator paths through the real HMI controls. Each runs locally (`npm run test:e2e`) and against the published site (`npm run test:live`).
-
-| ID | Case | Traces to |
-|---|---|---|
-| TC-01 | Double-clicked START gives exactly one IDLE → PRECHECK transition | FR-002, FAT-14 |
-| TC-02 | F2 starts, F3 stops | FR-024 |
-| TC-03 | STOP drops the feeder at once; belt reaches standstill, then IDLE | FR-003 |
-| TC-04 | Sim E-stop → FAULT, ALM-001, motion outputs off, red lamp | FR-004 |
-| TC-05 | ACK silences the buzzer but leaves the machine in FAULT | FR-005 |
-| TC-06 | Nav badge counts unacknowledged alarms; Alarms page lists them | FR-013 |
-| TC-07 | Jam → ALM-005; after recovery stays IDLE | FAT-07 |
-| TC-08 | Jog disabled in AUTO, with the reason given | FR-001, FAT-17 |
-| TC-09 | Jog in MANUAL extends the diverter and returns it home | FR-023 |
-| TC-10 | Mode change refused while running | FR-001 |
-| TC-11 | Speed 5 m/s previewed as out of range, refused, old value kept, ALM-012 | FR-022, FAT-18 |
-| TC-12 | Speed 0.6 m/s accepted; drive reference follows | FR-022 |
-| TC-13 | Trace downloads and replays to the recorded hash | FR-016, NFR-001 |
-| TC-14 | Pause freezes sim time; Tick advances exactly one 20 ms scan | NFR-002 |
-| TC-15 | Every screen opens directly from its URL | FR-012 |
-
-`tests/live/deployment.spec.ts`: checks on the published site only (`npm run test:live`).
-
-| ID | Case |
+| Requirement | Scenarios |
 |---|---|
-| LV-01 | Served over HTTPS; title, description and badge say simulation |
-| LV-02 | Every asset loads from the same origin under `/Auto360/`, with no failed responses |
-| LV-03 | No WebSocket and no API calls while the machine runs (static only) |
-| LV-04 | A deep link survives a full reload |
-| LV-05 | A reload starts a fresh simulation in IDLE (NFR-005) |
+| URS-01 | FAT-01, FAT-22 |
+| URS-02 | FAT-03 |
+| URS-03 | FAT-04 |
+| URS-04 | FAT-05 |
+| URS-05 | FAT-06 |
+| URS-06 | FAT-07, FAT-23 |
+| URS-07 | FAT-08 |
+| URS-08 | FAT-08, FAT-09 |
+| URS-09 | FAT-10, FAT-11, FAT-12, FAT-13 |
+| URS-10 | FAT-14, FAT-15 |
+| URS-11 | FAT-16 |
+| URS-12 | FAT-02, FAT-18 |
+| URS-13 | FAT-18, FAT-19 |
+| URS-14 | FAT-02, FAT-17 |
+| URS-15 | FAT-17 |
+| URS-16 | FAT-20 |
+| URS-17 | FAT-21 |
+| URS-18 | FAT-24 |
 
-Last run (2026-12-08): local 22/22, live 27/27.
+## 6. Not covered by this FAT
 
-## What it would take to make this a real FAT
-
-1. Compile and run the ST on a real PLC runtime ([12-PLC-VALIDATION-STATUS](12-PLC-VALIDATION-STATUS.md)).
-2. Run the same 18 scenarios against it, with the I/O simulated or on a test rig.
-3. Compare the state sequences and counts against this report.
-4. Have the results witnessed and signed by the customer and the integrator.
+- The ST package on a PLC runtime (see [12-PLC-VALIDATION-STATUS.md](12-PLC-VALIDATION-STATUS.md)).
+- Real I/O, drives, load cells, vision and their timing.
+- Safety functions (out of scope; see [08-RISK-AND-SAFETY-LIMITS.md](08-RISK-AND-SAFETY-LIMITS.md)).
+- Computerised-system validation of the GMP layer (IQ/OQ/PQ).
+- Alarms with no scenario yet; see [04-ALARM-MATRIX.md](04-ALARM-MATRIX.md).

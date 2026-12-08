@@ -1,35 +1,58 @@
 /**
- * Virtual controller — the TypeScript counterpart of plc/PRG_Main.st.
+ * VirtualController: one PLC scan of the OLF-4 filling line.
  *
- * One call to scan() is one PLC scan: read the input image, evaluate edges,
- * timers and alarms, step the sequence, run the function blocks and write
- * the output image. It is deterministic. Time comes from the caller and
- * nothing reads a wall clock or Math.random.
+ * Fixed scan order (docs/03-SEQUENCE.md):
+ *   1. pushbutton edges
+ *   2. alarm conditions
+ *   3. alarm reactions (ABORT / HOLD)
+ *   4. PackML state machine
+ *   5. machine cycle (WAIT → INDEX → SETTLE → WORK) and stations
+ *   6. reject / outfeed confirmation
+ *   7. jog (MAINTENANCE)
+ *   8. output image, stack light
+ *   9. time accounting (OEE)
  *
- * This is a simulator. It is NOT an IEC 61131-3 runtime and not a safety
- * controller.
+ * Deterministic: no wall clock, no Math.random. Time comes from the caller.
  */
 import {
+  ACTING_STATES,
   ALARMS,
-  CONTROL_PARAMS,
-  DEFAULT_CONFIG,
-  LIMITS,
+  CONTROL_PARAMS as P,
+  DEFAULT_SETPOINTS,
+  G,
+  GROUPS,
+  HEADS,
+  HEAD_LIST,
+  REJECT_REASONS,
+  SETPOINTS,
   SEVERITY_RANK,
+  nominalNetG,
   safeOutputs,
+  tagN,
   type AlarmId,
+  type BatchCounters,
+  type BottleRecord,
   type Command,
   type CommandResult,
+  type ControllerBatch,
+  type CycleStep,
+  type Head,
   type InputImage,
-  type MachineConfig,
   type MachineMode,
-  type MachineState,
+  type NozzleStatus,
+  type OeeFigures,
   type OutputImage,
+  type PackMLState,
+  type RejectReason,
+  type Setpoints,
+  type ShiftRegister,
+  type StationStatus,
+  type StationStep,
   type TraceKind,
+  type WeightSample,
 } from '@autoline/contracts';
 import { AlarmManager, type AlarmCondition } from './alarm-manager.ts';
-import { Diverter } from './diverter.ts';
-import { RTrig, Ton } from './primitives.ts';
-import { ExitDebounce, ProductTracker } from './tracker.ts';
+import { RTrig } from './primitives.ts';
 
 export interface ControllerEvent {
   kind: TraceKind;
@@ -37,559 +60,1060 @@ export interface ControllerEvent {
   data?: Record<string, string | number | boolean | null>;
 }
 
-interface HmiTags {
-  startPulse: boolean;
-  stopPulse: boolean;
-  resetPulse: boolean;
-  jogA: boolean;
-  jogB: boolean;
-  jogConveyorMs: number;
+type FillPhase = 'IDLE' | 'DIVE' | 'DOSE' | 'UP' | 'DONE';
+type CapPhase = 'IDLE' | 'DOWN' | 'SPIN' | 'UP' | 'DONE';
+type RejPhase = 'IDLE' | 'PUSH' | 'CONFIRM' | 'DONE';
+
+interface Pending {
+  rec: BottleRecord;
+  deadline: number;
 }
 
-export type StopReason = 'OPERATOR' | 'BATCH_COMPLETE' | 'LANE_FULL_PAUSE';
+interface Jog {
+  kind: 'INDEX' | 'NOZZLE' | 'CAPPER' | 'REJECT';
+  phase: 'OUT' | 'BACK';
+  t0: number;
+  head?: Head;
+  sawMoving?: boolean;
+}
+
+const CYCLE_STATES: ReadonlySet<PackMLState> = new Set<PackMLState>(['EXECUTE', 'COMPLETING', 'HOLDING', 'STOPPING']);
+const PRODUCING: ReadonlySet<PackMLState> = new Set<PackMLState>(['EXECUTE', 'COMPLETING']);
+const STOP_FROM: ReadonlySet<PackMLState> = new Set<PackMLState>(['IDLE', 'RESETTING', 'STARTING', 'EXECUTE', 'HOLDING', 'HELD', 'UNHOLDING', 'SUSPENDED', 'COMPLETING', 'COMPLETE']);
+const ABORT_IMMUNE: ReadonlySet<PackMLState> = new Set<PackMLState>(['ABORTING', 'ABORTED']);
+
+export function emptyCounters(): BatchCounters {
+  return {
+    loaded: 0,
+    good: 0,
+    rejected: 0,
+    rejectsByReason: Object.fromEntries(REJECT_REASONS.map((r) => [r, 0])) as Record<RejectReason, number>,
+    cleared: 0,
+    cycles: 0,
+    skippedDoses: 0,
+  };
+}
+
+function emptyNozzles(): NozzleStatus[] {
+  return HEAD_LIST.map((head) => ({ head, correction: 1, generation: 0, consecutiveRejects: 0, lastNetG: null, stats: { n: 0, mean: 0, m2: 0, min: 0, max: 0 } }));
+}
+
+function emptyRegister(): ShiftRegister {
+  return Array.from({ length: GROUPS }, () => Array<BottleRecord | null>(HEADS).fill(null));
+}
+
+const r2 = (v: number): number => Math.round(v * 100) / 100;
 
 export class VirtualController {
-  state: MachineState = 'IDLE';
-  mode: MachineMode = 'AUTO';
+  state: PackMLState = 'STOPPED';
   stateEnteredMs = 0;
-  config: MachineConfig;
-  outputs: OutputImage = safeOutputs();
+  mode: MachineMode = 'PRODUCTION';
+  step: CycleStep = 'WAIT';
+  stepEnteredMs = 0;
+  setpoints: Setpoints;
+  batch: ControllerBatch | null = null;
+  register: ShiftRegister = emptyRegister();
+  counters: BatchCounters = emptyCounters();
+  nozzles: NozzleStatus[] = emptyNozzles();
+  weightLog: WeightSample[] = [];
   readonly alarms = new AlarmManager();
-  readonly tracker = new ProductTracker();
-  readonly divA = new Diverter('A');
-  readonly divB = new Diverter('B');
-  events: ControllerEvent[] = [];
-  faultReason: string | null = null;
-  stopReason: StopReason | null = null;
-  lastHeartbeatMs = 0;
-  connected = true;
-  uptimeMs = 0;
-  downtimeMs = 0;
   permissives: Record<string, boolean> = {};
+  lineClearancePending = false;
+  hmiSessionActive = false;
+  lastCycleMs: number | null = null;
+  oeeMs = { planned: 0, run: 0, held: 0, suspended: 0, down: 0 };
+  batchStarted = false;
+  pendingReject: Pending[] = [];
+  pendingOutfeed: Pending[] = [];
 
-  private nowMs = 0;
-  private hmi: HmiTags = { startPulse: false, stopPulse: false, resetPulse: false, jogA: false, jogB: false, jogConveyorMs: 0 };
-  private rStart = new RTrig();
-  private rReset = new RTrig();
-  private rEntry = new RTrig();
-  private rClassify = new RTrig();
-  private rExitA = new RTrig();
-  private rExitB = new RTrig();
-  private rReject = new RTrig();
-  private dbExitA = new ExitDebounce();
-  private dbExitB = new ExitDebounce();
-  private dbReject = new ExitDebounce();
-  private tonEntryDwell = new Ton(CONTROL_PARAMS.entryDwellLimitMs);
-  private tonStall = new Ton(CONTROL_PARAMS.stallDetectMs);
-  private tonPrecheckOk = new Ton(CONTROL_PARAMS.precheckMinMs);
-  private precheckElapsedMs = 0;
-  private runoutMs = 0;
-  private precheckFailure: string | null = null;
-  private stallLatched: string | null = null;
-  private lastInputs: InputImage | null = null;
+  private out: OutputImage = safeOutputs();
+  private inp: InputImage | null = null;
+  private now = 0;
+  private events: ControllerEvent[] = [];
+  private nextBottleId = 1;
+  private weightSeq = 0;
+  private wcBuffer: number[][] = [[], [], [], []];
+  private lastIndexStartMs = -1e9;
+  private sawMoving = false;
+  private fill: { phase: FillPhase; t0: number; heads: Head[]; doseTimeout: number } = { phase: 'IDLE', t0: 0, heads: [], doseTimeout: 0 };
+  private cap: { phase: CapPhase; t0: number } = { phase: 'IDLE', t0: 0 };
+  private rej: { phase: RejPhase; t0: number; heads: Head[] } = { phase: 'IDLE', t0: 0, heads: [] };
+  private jog: Jog | null = null;
+  private suspendClearMs = 0;
+  private startEdge = new RTrig();
+  private stopEdge = new RTrig();
+  private resetEdge = new RTrig();
+  private rejectEdge = new RTrig();
+  private outfeedEdge = new RTrig();
+  private holdNozzles = new Set<Head>();
 
-  constructor(config: MachineConfig = DEFAULT_CONFIG) {
-    this.config = { ...config };
+  constructor(setpoints: Partial<Setpoints> = {}) {
+    this.setpoints = { ...DEFAULT_SETPOINTS, ...setpoints };
   }
 
-  /** Mode A heartbeat from the in-process link. */
-  heartbeat(nowMs: number): void {
-    this.lastHeartbeatMs = nowMs;
+  // ================================================================ batch
+  loadBatch(b: ControllerBatch, nowMs: number): void {
+    this.batch = { ...b };
+    this.oeeIdealBpm = b.recipe.idealBpm;
+    this.setpoints.batchTarget = b.target;
+    this.counters = emptyCounters();
+    this.nozzles = emptyNozzles();
+    this.wcBuffer = [[], [], [], []];
+    this.weightLog = [];
+    this.oeeMs = { planned: 0, run: 0, held: 0, suspended: 0, down: 0 };
+    this.batchStarted = false;
+    this.emit('BATCH', `Batch ${b.batchNo} loaded: ${b.recipe.id} ${b.recipe.product}, target ${b.target || 'unlimited'}`, { batch: b.batchNo, recipe: b.recipe.id });
+    void nowMs;
   }
 
-  // ---------------------------------------------------------------- commands
+  endBatch(): void {
+    if (this.batch) this.emit('BATCH', `Batch ${this.batch.batchNo} unloaded from the controller`);
+    this.batch = null;
+  }
 
+  get registerCount(): number {
+    let n = 0;
+    for (const g of this.register) for (const r of g) if (r) n += 1;
+    return n;
+  }
+
+  get inMachine(): number {
+    return this.registerCount + this.pendingReject.length + this.pendingOutfeed.length;
+  }
+
+  get pendingGood(): number {
+    let n = this.pendingOutfeed.length;
+    for (const g of this.register) for (const r of g) if (r && r.reject === null) n += 1;
+    return n;
+  }
+
+  // ============================================================= commands
   applyCommand(cmd: Command, nowMs: number): CommandResult {
-    const ok = (reason?: string): CommandResult => ({ commandId: cmd.id, type: cmd.type, accepted: true, atMs: nowMs, ...(reason ? { reason } : {}) });
+    this.now = nowMs;
+    const base = { commandId: cmd.id, type: cmd.type, atMs: nowMs };
+    const ok = (note?: string): CommandResult => ({ ...base, accepted: true, ...(note ? { reason: note } : {}) });
     const no = (reason: string): CommandResult => {
-      this.emit('REJECTED', `${cmd.type} rejected: ${reason}`, { command: cmd.type, origin: cmd.origin });
-      return { commandId: cmd.id, type: cmd.type, accepted: false, reason, atMs: nowMs };
+      this.emit('REJECTED', `${cmd.type} rejected: ${reason}`, { command: cmd.type });
+      return { ...base, accepted: false, reason };
     };
-
     switch (cmd.type) {
       case 'START': {
-        if (this.state !== 'IDLE') return no(`machine is ${this.state}; START is only accepted from IDLE`);
-        if (this.mode !== 'AUTO') return no('machine is in MANUAL mode');
-        const missing = this.missingPermissives();
-        if (missing.length) return no(`permissives not healthy: ${missing.join(', ')}`);
-        this.hmi.startPulse = true;
+        const why = this.startBlocker();
+        if (why) return no(why);
+        this.enter('STARTING');
         return ok();
       }
       case 'STOP':
-        this.hmi.stopPulse = true;
-        return ok(this.state === 'RUNNING' || this.state === 'PRECHECK' ? undefined : `no effect in ${this.state}`);
-      case 'RESET': {
-        if (this.state !== 'FAULT') {
-          return ok('no latched fault; nothing to reset');
+        if (!STOP_FROM.has(this.state)) return no(`not possible in ${this.state}`);
+        this.enter('STOPPING');
+        return ok();
+      case 'HOLD':
+        if (this.state === 'EXECUTE' || this.state === 'UNHOLDING') {
+          this.enter('HOLDING');
+          return ok();
         }
-        const blockers = this.resetBlockers();
-        if (blockers.length) return no(blockers.join('; '));
-        this.hmi.resetPulse = true;
+        if (this.state === 'SUSPENDED') {
+          this.enter('HELD');
+          return ok();
+        }
+        return no(`HOLD needs EXECUTE or SUSPENDED (now ${this.state})`);
+      case 'UNHOLD': {
+        if (this.state !== 'HELD') return no(`UNHOLD needs HELD (now ${this.state})`);
+        const b = this.alarms.blockers('HOLD');
+        if (b.length) return no(`hold alarm ${b[0]!.id} ${b[0]!.active ? 'still active' : 'not acknowledged'}`);
+        const p = this.basicPermissives();
+        if (p) return no(p);
+        this.alarms.reset('HOLD');
+        for (const h of this.holdNozzles) {
+          const n = this.nozzles[h - 1]!;
+          n.consecutiveRejects = 0;
+          if (Math.abs(n.correction - 1) >= P.wcLimit - 1e-9) {
+            n.correction = 1;
+            n.generation += 1;
+            this.wcBuffer[h - 1] = [];
+            this.emit('WEIGHT', `Nozzle ${h}: correction reset to 1.000 after inspection`, { head: h });
+          }
+        }
+        this.holdNozzles.clear();
+        this.enter('UNHOLDING');
+        return ok();
+      }
+      case 'RESET': {
+        if (this.state !== 'STOPPED' && this.state !== 'COMPLETE') return no(`RESET needs STOPPED or COMPLETE (now ${this.state})`);
+        if (this.lineClearancePending) return no('line clearance not confirmed');
+        const b = this.alarms.blockers();
+        if (b.length) return no(`alarm ${b[0]!.id} ${b[0]!.active ? 'still active' : 'not acknowledged'}`);
+        this.alarms.reset();
+        this.enter('RESETTING');
+        return ok();
+      }
+      case 'CLEAR': {
+        if (this.state !== 'ABORTED') return no(`CLEAR needs ABORTED (now ${this.state})`);
+        const b = this.alarms.blockers('ABORT');
+        if (b.length) return no(`alarm ${b[0]!.id} ${b[0]!.active ? 'still active' : 'not acknowledged'}`);
+        this.alarms.reset('ABORT');
+        this.enter('CLEARING');
         return ok();
       }
       case 'ACKNOWLEDGE_ALARM': {
         const n = this.alarms.acknowledge(cmd.alarmId);
-        return n > 0 ? ok(`${n} alarm(s) acknowledged`) : ok('nothing to acknowledge');
-      }
-      case 'SET_AUTO':
-      case 'SET_MANUAL': {
-        const target: MachineMode = cmd.type === 'SET_AUTO' ? 'AUTO' : 'MANUAL';
-        if (this.mode === target) return ok(`already ${target}`);
-        if (this.state !== 'IDLE') return no(`mode change only permitted in IDLE (machine is ${this.state})`);
-        if (this.hmi.jogConveyorMs > 0 || this.divA.step !== 'HOME' || this.divB.step !== 'HOME') return no('wait for manual motion to finish');
-        this.mode = target;
-        this.emit('MODE', `Mode changed to ${target}`, { mode: target });
+        if (n === 0) return no(cmd.alarmId ? `${cmd.alarmId} has nothing to acknowledge` : 'nothing to acknowledge');
+        this.emit('ACK', `Acknowledged ${n} alarm(s)${cmd.alarmId ? ` (${cmd.alarmId})` : ''}`);
+        this.flushAlarmTransitions();
         return ok();
       }
-      case 'SET_SPEED':
-        return this.setParam(cmd, 'speedSetpoint', cmd.value, LIMITS.speed.min, LIMITS.speed.max, 'm/s', false);
-      case 'SET_TARGET':
-        return this.setParam(cmd, 'targetCount', cmd.value, LIMITS.targetCount.min, LIMITS.targetCount.max, 'units', true);
-      case 'SET_FEED_INTERVAL':
-        return this.setParam(cmd, 'feedIntervalMs', cmd.value, LIMITS.feedIntervalMs.min, LIMITS.feedIntervalMs.max, 'ms', true);
-      case 'SET_LANE_CAPACITY':
-        return this.setParam(cmd, cmd.lane === 'A' ? 'laneCapacityA' : 'laneCapacityB', cmd.value, LIMITS.laneCapacity.min, LIMITS.laneCapacity.max, 'units', true);
-      case 'SET_LANE_FULL_RULE':
-        if (this.state === 'RUNNING' || this.state === 'PRECHECK') {
-          this.alarms.raiseEvent('ALM-012', `Lane-full rule change not permitted while ${this.state}`, nowMs);
-          return no(`rule change not permitted while ${this.state}`);
+      case 'SET_MODE':
+        if (this.state !== 'STOPPED' && this.state !== 'IDLE') return no(`mode change needs STOPPED or IDLE (now ${this.state})`);
+        if (this.mode === cmd.mode) return no(`already ${cmd.mode}`);
+        this.mode = cmd.mode;
+        this.jog = null;
+        this.emit('MODE', `Mode → ${cmd.mode}`, { mode: cmd.mode });
+        return ok();
+      case 'SET_PARAM': {
+        const def = SETPOINTS[cmd.key];
+        if (cmd.value < def.min || cmd.value > def.max) {
+          this.alarms.raiseEvent('ALM-020', `${def.label} ${cmd.value} outside ${def.min}…${def.max} ${def.unit}`, nowMs);
+          this.flushAlarmTransitions();
+          return no(`${def.label} must be within ${def.min}…${def.max} ${def.unit}`);
         }
-        this.config.laneFullRule = cmd.rule;
-        this.emit('CONFIG', `Lane-full rule set to ${cmd.rule}`, { rule: cmd.rule });
+        if ((cmd.key === 'weightControl' || cmd.key === 'batchTarget') && Math.round(cmd.value) !== cmd.value) return no(`${def.label} must be a whole number`);
+        if (def.stoppedOnly && !['STOPPED', 'IDLE', 'COMPLETE'].includes(this.state)) {
+          this.alarms.raiseEvent('ALM-020', `${def.label} can only change while stopped`, nowMs);
+          this.flushAlarmTransitions();
+          return no(`${def.label} can only change in STOPPED or IDLE`);
+        }
+        const old = this.setpoints[cmd.key];
+        this.setpoints[cmd.key] = cmd.value;
+        if (cmd.key === 'batchTarget' && this.batch) this.batch.target = cmd.value;
+        if (cmd.key === 'weightControl') this.wcBuffer = [[], [], [], []];
+        this.emit('CONFIG', `${def.label}: ${old} → ${cmd.value} ${def.unit}`, { key: cmd.key, old, value: cmd.value });
         return ok();
-      case 'JOG_DIVERTER_A':
-      case 'JOG_DIVERTER_B': {
-        const reason = this.manualDenied();
-        if (reason) return no(reason);
-        const fb = cmd.type === 'JOG_DIVERTER_A' ? this.divA : this.divB;
-        if (fb.step !== 'HOME') return no(`diverter ${fb.name} busy (${fb.step})`);
-        if (cmd.type === 'JOG_DIVERTER_A') this.hmi.jogA = true;
-        else this.hmi.jogB = true;
-        return ok(`jog ${fb.name} for ${CONTROL_PARAMS.jogDiverterMs} ms`);
       }
-      case 'JOG_CONVEYOR': {
-        const reason = this.manualDenied();
-        if (reason) return no(reason);
-        const ms = Math.min(cmd.durationMs, CONTROL_PARAMS.jogConveyorMaxMs);
-        this.hmi.jogConveyorMs = ms;
-        return ok(`jog conveyor ${ms} ms at ${CONTROL_PARAMS.jogConveyorSpeed} m/s${ms < cmd.durationMs ? ' (time-bounded)' : ''}`);
-      }
-      case 'RESET_COUNTERS':
-        if (this.state === 'RUNNING' || this.state === 'PRECHECK' || this.state === 'STOPPING') return no(`counters can only be reset when stopped (machine is ${this.state})`);
-        this.tracker.resetCounters();
-        this.uptimeMs = 0;
-        this.downtimeMs = 0;
-        this.emit('CONFIG', 'Production counters reset');
+      case 'JOG_INDEX':
+      case 'JOG_NOZZLE':
+      case 'JOG_CAPPER':
+      case 'TEST_REJECT': {
+        const why = this.jogBlocker();
+        if (why) return no(why);
+        if (cmd.type === 'JOG_INDEX' && this.inMachine > 0) return no('bottles in the machine: do a line clearance before jogging the index');
+        const kind = cmd.type === 'JOG_INDEX' ? 'INDEX' : cmd.type === 'JOG_NOZZLE' ? 'NOZZLE' : cmd.type === 'JOG_CAPPER' ? 'CAPPER' : 'REJECT';
+        this.jog = { kind, phase: 'OUT', t0: nowMs, ...(cmd.type === 'TEST_REJECT' ? { head: cmd.head } : {}), sawMoving: false };
+        this.emit('COMMAND', `Jog ${kind}${cmd.type === 'TEST_REJECT' ? ` ${cmd.head}` : ''} started`);
         return ok();
+      }
+      case 'CONFIRM_LINE_CLEARANCE': {
+        if (!this.lineClearancePending) return no('no line clearance pending');
+        if (this.state !== 'STOPPED' && this.state !== 'ABORTED') return no(`line clearance needs STOPPED or ABORTED (now ${this.state})`);
+        const i = this.inp;
+        if (i) {
+          for (const h of HEAD_LIST) {
+            if (i[tagN('DI_BottlePresent', h)]) return no(`bottle still detected at infeed slot ${h}`);
+            if (i[tagN('AI_TareIn', h)] > P.emptyCellMaxG) return no(`tare-in cell ${h} still loaded`);
+            if (i[tagN('AI_Gross', h)] > P.emptyCellMaxG) return no(`tare-out cell ${h} still loaded`);
+          }
+        }
+        const n = this.inMachine;
+        this.counters.cleared += n;
+        this.register = emptyRegister();
+        this.pendingReject = [];
+        this.pendingOutfeed = [];
+        this.lineClearancePending = false;
+        this.step = 'WAIT';
+        this.emit('BATCH', `Line clearance confirmed: ${n} tracked bottle(s) written off as cleared`, { cleared: n });
+        return ok(`${n} bottle(s) cleared`);
+      }
       default:
-        return no('command is not handled by the controller');
+        return no('not a machine command');
     }
   }
 
-  // -------------------------------------------------------------------- scan
-
-  scan(inp: InputImage, dtMs: number, nowMs: number): OutputImage {
-    this.nowMs = nowMs;
-    this.lastInputs = inp;
-
-    // 1. Edge detection. HMI pulses are consumed as one-scan events.
-    const startEdge = this.rStart.update(this.hmi.startPulse || inp.DI_StartPB);
-    const stopReq = this.hmi.stopPulse || inp.DI_StopPB;
-    const resetEdge = this.rReset.update(this.hmi.resetPulse || inp.DI_ResetPB);
-    const jogA = this.hmi.jogA;
-    const jogB = this.hmi.jogB;
-    this.hmi.startPulse = false;
-    this.hmi.stopPulse = false;
-    this.hmi.resetPulse = false;
-    this.hmi.jogA = false;
-    this.hmi.jogB = false;
-
-    const entryEdge = this.rEntry.update(inp.DI_PE_Entry);
-    const classifyEdge = this.rClassify.update(inp.DI_PE_Classify);
-    const exitAEdge = this.dbExitA.accept(this.rExitA.update(inp.DI_PE_ExitA), nowMs);
-    const exitBEdge = this.dbExitB.accept(this.rExitB.update(inp.DI_PE_ExitB), nowMs);
-    const rejectEdge = this.dbReject.accept(this.rReject.update(inp.DI_PE_Reject), nowMs);
-
-    // 2. Link supervision.
-    this.connected = nowMs - this.lastHeartbeatMs <= CONTROL_PARAMS.heartbeatTimeoutMs;
-
-    // 3. Timers / supervision feeding alarms.
-    const runCmdPrev = this.outputs.DO_ConveyorRun;
-    const belMoving = inp.AI_ActualSpeed > CONTROL_PARAMS.standstillSpeed;
-    this.tonEntryDwell.update(inp.DI_PE_Entry && belMoving, dtMs);
-    const stallCond =
-      this.state === 'RUNNING' && runCmdPrev && this.outputs.AO_SpeedRef > 0 && inp.AI_ActualSpeed < this.outputs.AO_SpeedRef * CONTROL_PARAMS.stallSpeedRatio;
-    if (this.tonStall.update(stallCond, dtMs) && !this.stallLatched) {
-      this.stallLatched = `Belt stalled: speed ${inp.AI_ActualSpeed.toFixed(2)} m/s vs reference ${this.outputs.AO_SpeedRef.toFixed(2)} m/s for ${CONTROL_PARAMS.stallDetectMs} ms`;
-      this.alarms.raiseEvent('ALM-005', this.stallLatched, nowMs);
-    }
-
-    // 4. Product tracking (runs in every state so in-flight products are still confirmed).
-    const trackOut = this.tracker.scan({
-      nowMs,
-      dtMs,
-      encoderPulses: inp.AI_EncoderPulses,
-      runCommanded: runCmdPrev && this.state === 'RUNNING',
-      entryEdge,
-      classifyEdge,
-      classA: inp.DI_ClassA,
-      classB: inp.DI_ClassB,
-      exitAEdge,
-      exitBEdge,
-      rejectEdge,
-      laneAFull: inp.DI_LaneA_Full,
-      laneBFull: inp.DI_LaneB_Full,
-      speedSetpoint: this.config.speedSetpoint,
-      divAReady: this.divA.ready && inp.DI_DivA_Home && inp.DI_AirHealthy && this.isAutoMotion(),
-      divBReady: this.divB.ready && inp.DI_DivB_Home && inp.DI_AirHealthy && this.isAutoMotion(),
-    });
-    this.handleTrackerNotices();
-
-    // 5. Diverters.
-    const prevErrA = this.divA.step === 'ERROR';
-    const prevErrB = this.divB.step === 'ERROR';
-    const divEnable = this.state !== 'FAULT' && inp.DI_AirHealthy;
-    this.divA.update({ fire: trackOut.fireA || jogA, enable: divEnable, homeFb: inp.DI_DivA_Home, extendedFb: inp.DI_DivA_Extended, airOk: inp.DI_AirHealthy, dtMs, holdMs: jogA ? CONTROL_PARAMS.jogDiverterMs : CONTROL_PARAMS.diverterHoldMs });
-    this.divB.update({ fire: trackOut.fireB || jogB, enable: divEnable, homeFb: inp.DI_DivB_Home, extendedFb: inp.DI_DivB_Extended, airOk: inp.DI_AirHealthy, dtMs, holdMs: jogB ? CONTROL_PARAMS.jogDiverterMs : CONTROL_PARAMS.diverterHoldMs });
-    if (!prevErrA && this.divA.errorDetail) this.alarms.raiseEvent('ALM-007', this.divA.errorDetail, nowMs);
-    if (!prevErrB && this.divB.errorDetail) this.alarms.raiseEvent('ALM-007', this.divB.errorDetail, nowMs);
-
-    // 6. Alarm evaluation (level conditions). Detection-latched faults
-    //    (ALM-005/007/011/013) are raised as latched events at detection.
-    const running = this.state === 'RUNNING' || this.state === 'STOPPING' || this.state === 'PRECHECK';
-    const cond: Partial<Record<AlarmId, AlarmCondition>> = {
-      'ALM-001': { active: !inp.DI_EStopHealthy, detail: 'DI_EStopHealthy = FALSE' },
-      'ALM-002': { active: !inp.DI_GuardHealthy, detail: 'DI_GuardHealthy = FALSE' },
-      'ALM-003': {
-        active: inp.DI_DriveFault || (running && this.state !== 'PRECHECK' && !inp.DI_DriveReady && inp.DI_EStopHealthy && inp.DI_GuardHealthy),
-        detail: inp.DI_DriveFault ? 'DI_DriveFault = TRUE' : 'DI_DriveReady lost while running',
-      },
-      'ALM-004': { active: !inp.DI_AirHealthy, detail: 'DI_AirHealthy = FALSE — diverters inhibited' },
-      'ALM-006': { active: this.tonEntryDwell.Q, detail: `DI_PE_Entry TRUE > ${CONTROL_PARAMS.entryDwellLimitMs} ms with belt moving` },
-      'ALM-008': {
-        active: inp.DI_LaneA_Full || inp.DI_LaneB_Full,
-        detail: `${[inp.DI_LaneA_Full ? 'Lane A' : '', inp.DI_LaneB_Full ? 'Lane B' : ''].filter(Boolean).join(' + ')} bin full — rule ${this.config.laneFullRule}`,
-      },
-      'ALM-009': { active: !this.connected, detail: `No heartbeat for ${nowMs - this.lastHeartbeatMs} ms (limit ${CONTROL_PARAMS.heartbeatTimeoutMs} ms)` },
-    };
-    this.alarms.evaluate(cond, nowMs);
-    this.permissives = this.computePermissives(inp);
-
-    // 7. Fault trip: any tripping alarm present forces FAULT from any state.
-    if (this.state !== 'FAULT' && this.alarms.hasTrippingAlarm()) {
-      const first = this.alarms.list().find((a) => ALARMS[a.id].tripsMachine);
-      this.enterFault(first ? `${first.id} ${ALARMS[first.id].title}` : 'Tripping alarm');
-    }
-
-    // 8. Sequence (FB_MachineSequence).
-    this.sequence(inp, dtMs, startEdge, stopReq, resetEdge);
-
-    // 9. Outputs.
-    this.writeOutputs(inp, dtMs);
-    this.drainAlarmTransitions();
-    return this.outputs;
-  }
-
-  // ---------------------------------------------------------------- sequence
-
-  private sequence(inp: InputImage, dtMs: number, startEdge: boolean, stopReq: boolean, resetEdge: boolean): void {
-    switch (this.state) {
-      case 'IDLE':
-        if (startEdge) {
-          const missing = this.missingPermissives();
-          if (this.mode !== 'AUTO') this.emit('REJECTED', 'START edge ignored: MANUAL mode');
-          else if (missing.length) this.emit('REJECTED', `START edge ignored: ${missing.join(', ')}`);
-          else this.transition('PRECHECK', 'Start edge with permissives healthy');
-        }
-        break;
-
-      case 'PRECHECK': {
-        this.precheckElapsedMs += dtMs;
-        const failing = this.precheckFailures(inp);
-        this.tonPrecheckOk.update(failing.length === 0, dtMs);
-        if (stopReq) {
-          this.transition('IDLE', 'Stop during pre-start');
-        } else if (this.tonPrecheckOk.Q) {
-          this.transition('RUNNING', 'Pre-start checks passed');
-        } else if (this.precheckElapsedMs >= CONTROL_PARAMS.precheckTimeoutMs) {
-          this.precheckFailure = `Pre-start timeout: ${failing.join(', ') || 'checks not stable'}`;
-          this.alarms.raiseEvent('ALM-013', this.precheckFailure, this.nowMs);
-          this.enterFault(`ALM-013 ${ALARMS['ALM-013'].title}`);
-        }
-        break;
-      }
-
-      case 'RUNNING': {
-        const counted = this.tracker.counters.acceptedA + this.tracker.counters.acceptedB + this.tracker.counters.rejected;
-        const pauseForLane = this.config.laneFullRule === 'PAUSE' && (inp.DI_LaneA_Full || inp.DI_LaneB_Full);
-        if (stopReq) {
-          this.stopReason = 'OPERATOR';
-          this.transition('STOPPING', 'Operator STOP');
-        } else if (this.config.targetCount > 0 && counted >= this.config.targetCount) {
-          this.runoutMs += dtMs;
-          if (this.runoutMs >= CONTROL_PARAMS.batchRunoutMs) {
-            this.stopReason = 'BATCH_COMPLETE';
-            this.transition('STOPPING', `Batch target ${this.config.targetCount} reached`);
-          }
-        } else if (pauseForLane) {
-          this.stopReason = 'LANE_FULL_PAUSE';
-          this.transition('STOPPING', 'Lane bin full (rule PAUSE)');
-        }
-        this.uptimeMs += dtMs;
-        break;
-      }
-
-      case 'STOPPING':
-        if (inp.AI_ActualSpeed <= CONTROL_PARAMS.standstillSpeed && this.outputs.AO_SpeedRef === 0) {
-          this.transition('IDLE', 'Belt at standstill');
-        }
-        break;
-
-      case 'FAULT':
-        this.downtimeMs += dtMs;
-        if (resetEdge) {
-          const blockers = this.resetBlockers();
-          if (blockers.length) {
-            this.emit('REJECTED', `RESET refused: ${blockers.join('; ')}`);
-          } else {
-            const removed = this.alarms.reset();
-            const purge = removed.some((id) => ALARMS[id].invalidatesTracking);
-            this.divA.reset(inp.DI_DivA_Home);
-            this.divB.reset(inp.DI_DivB_Home);
-            this.stallLatched = null;
-            this.tonStall.reset();
-            this.precheckFailure = null;
-            if (purge) {
-              const n = this.tracker.purge();
-              this.emit('TRACK', `Tracking purged after integrity fault (${n} slot(s) discarded)`, { purged: n });
-            } else {
-              this.tracker.clearLatches();
-            }
-            this.faultReason = null;
-            this.transition('IDLE', 'RESET accepted. Machine stays stopped until a fresh START');
-            // Swallow any START held through the reset: a fresh edge is required (FAT-15).
-            this.rStart.reset(true);
-          }
-        }
-        break;
-    }
-  }
-
-  private transition(to: MachineState, why: string): void {
-    const from = this.state;
-    this.state = to;
-    this.stateEnteredMs = this.nowMs;
-    if (to === 'PRECHECK') {
-      this.precheckElapsedMs = 0;
-      this.tonPrecheckOk.reset();
-    }
-    if (to === 'RUNNING') {
-      this.stopReason = null;
-      this.runoutMs = 0;
-    }
-    this.emit('STATE', `${from} → ${to}: ${why}`, { from, to });
-  }
-
-  private enterFault(reason: string): void {
-    this.faultReason = reason;
-    this.transition('FAULT', reason);
-    this.hmi.jogConveyorMs = 0;
-  }
-
-  // ----------------------------------------------------------------- outputs
-
-  private writeOutputs(inp: InputImage, dtMs: number): void {
-    const o = safeOutputs();
-    switch (this.state) {
-      case 'RUNNING': {
-        o.DO_ConveyorRun = true;
-        o.AO_SpeedRef = this.config.speedSetpoint;
-        const c = this.tracker.counters;
-        const targetFed = this.config.targetCount > 0 && c.entered >= this.config.targetCount;
-        o.DO_FeederEnable = !targetFed;
-        break;
-      }
-      case 'STOPPING':
-        // Controlled stop: keep the drive enabled with a zero reference until standstill.
-        o.DO_ConveyorRun = inp.AI_ActualSpeed > CONTROL_PARAMS.standstillSpeed;
-        o.AO_SpeedRef = 0;
-        break;
-      case 'IDLE':
-        if (this.mode === 'MANUAL' && this.hmi.jogConveyorMs > 0) {
-          if (this.manualDenied() === null && inp.DI_DriveReady && !inp.DI_DriveFault) {
-            o.DO_ConveyorRun = true;
-            o.AO_SpeedRef = CONTROL_PARAMS.jogConveyorSpeed;
-            this.hmi.jogConveyorMs = Math.max(0, this.hmi.jogConveyorMs - dtMs);
-          } else {
-            this.hmi.jogConveyorMs = 0;
-          }
-        }
-        break;
-      default:
-        break;
-    }
-    if (this.state !== 'FAULT') {
-      o.DO_DivA_Extend = this.divA.cmdExtend;
-      o.DO_DivB_Extend = this.divB.cmdExtend;
-    }
-    o.DO_LampGreen = this.state === 'RUNNING';
-    o.DO_LampAmber =
-      this.state === 'PRECHECK' || this.state === 'STOPPING' || (this.state === 'IDLE' && (this.mode === 'MANUAL' || this.missingPermissives().length === 0));
-    o.DO_LampRed = this.state === 'FAULT' || this.alarms.hasPresent(SEVERITY_RANK.HIGH);
-    o.DO_Buzzer = this.alarms.hasUnacknowledged(SEVERITY_RANK.MEDIUM);
-    this.outputs = o;
-  }
-
-  // -------------------------------------------------------------- permissives
-
-  private computePermissives(inp: InputImage): Record<string, boolean> {
-    return {
-      'E-stop healthy': inp.DI_EStopHealthy,
-      'Guard closed': inp.DI_GuardHealthy,
-      'Air pressure': inp.DI_AirHealthy,
-      'Drive ready': inp.DI_DriveReady && !inp.DI_DriveFault,
-      'Diverters home': inp.DI_DivA_Home && inp.DI_DivB_Home,
-      'Controller link': this.connected,
-      'No latched fault': !this.alarms.hasTrippingAlarm(),
-      'Lanes available': !(this.config.laneFullRule === 'PAUSE' && (inp.DI_LaneA_Full || inp.DI_LaneB_Full)),
-    };
-  }
-
-  missingPermissives(): string[] {
-    if (!this.lastInputs) return [];
-    const p = this.computePermissives(this.lastInputs);
-    return Object.entries(p)
-      .filter(([, v]) => !v)
-      .map(([k]) => k);
-  }
-
-  private precheckFailures(inp: InputImage): string[] {
-    const f: string[] = [];
-    if (!inp.DI_DriveReady) f.push('drive not ready');
-    if (inp.DI_DriveFault) f.push('drive fault');
-    if (!inp.DI_AirHealthy) f.push('air pressure low');
-    if (!inp.DI_DivA_Home) f.push('diverter A not home');
-    if (!inp.DI_DivB_Home) f.push('diverter B not home');
-    if (!inp.DI_GuardHealthy) f.push('guard open');
-    if (!inp.DI_EStopHealthy) f.push('E-stop');
-    return f;
-  }
-
-  private resetBlockers(): string[] {
-    const out: string[] = [];
-    for (const a of this.alarms.resetBlockers()) {
-      out.push(`${a.id} ${a.active ? 'condition still active' : 'not acknowledged'}`);
-    }
-    const inp = this.lastInputs;
-    if (inp && this.divA.step === 'ERROR' && !inp.DI_DivA_Home) out.push('diverter A not at home position');
-    if (inp && this.divB.step === 'ERROR' && !inp.DI_DivB_Home) out.push('diverter B not at home position');
-    return out;
-  }
-
-  private manualDenied(): string | null {
-    if (this.mode !== 'MANUAL') return `manual jog requires MANUAL mode (mode is ${this.mode})`;
-    if (this.state !== 'IDLE') return `manual jog requires IDLE (machine is ${this.state})`;
-    const inp = this.lastInputs;
-    if (inp && !inp.DI_EStopHealthy) return 'E-stop not healthy';
-    if (inp && !inp.DI_GuardHealthy) return 'guard not closed';
-    if (inp && !inp.DI_AirHealthy) return 'air pressure low';
+  private basicPermissives(): string | null {
+    const i = this.inp;
+    if (!i) return null;
+    if (!i.DI_EStopHealthy) return 'E-stop not healthy';
+    if (!i.DI_DoorsClosed) return 'guard door open';
+    if (!i.DI_AirHealthy) return 'air pressure low';
+    if (!i.DI_IndexServoReady) return 'index servo not ready';
+    if (!i.DI_PumpReady) return 'pumps not ready';
+    if (!i.DI_VisionReady) return 'vision not ready';
     return null;
   }
 
-  private isAutoMotion(): boolean {
-    return this.state === 'RUNNING' || this.state === 'STOPPING';
+  startBlocker(): string | null {
+    if (this.state !== 'IDLE') return `START needs IDLE (now ${this.state})`;
+    if (this.mode !== 'PRODUCTION') return 'machine is in MAINTENANCE mode';
+    if (!this.hmiSessionActive) return 'no operator logged in at the HMI';
+    if (!this.batch) return 'no batch loaded';
+    if (this.lineClearancePending) return 'line clearance not confirmed';
+    if (this.batch.target > 0 && this.counters.good >= this.batch.target) return 'batch target already reached';
+    const p = this.basicPermissives();
+    if (p) return p;
+    if (this.alarms.present('ABORT')) return 'abort alarm present';
+    if (this.alarms.blockers('HOLD').length) return 'hold alarm present';
+    if (this.inp?.DI_TankLowLow) return 'product tank low-low';
+    return null;
   }
 
-  private setParam(
-    cmd: Command,
-    key: 'speedSetpoint' | 'targetCount' | 'feedIntervalMs' | 'laneCapacityA' | 'laneCapacityB',
-    value: number,
-    min: number,
-    max: number,
-    unit: string,
-    integer: boolean,
-  ): CommandResult {
-    const bad = !Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value));
-    if (bad) {
-      const reason = `${key} = ${value} ${unit} rejected: permitted range ${min}–${max} ${unit}${integer ? ' (integer)' : ''}. Value preserved at ${this.config[key]} ${unit}`;
-      this.alarms.raiseEvent('ALM-012', reason, this.nowMs);
-      this.drainAlarmTransitions();
-      this.emit('REJECTED', reason, { command: cmd.type, origin: cmd.origin });
-      return { commandId: cmd.id, type: cmd.type, accepted: false, reason, atMs: this.nowMs };
+  private jogBlocker(): string | null {
+    if (this.mode !== 'MAINTENANCE') return 'jog needs MAINTENANCE mode';
+    if (this.state !== 'STOPPED' && this.state !== 'IDLE') return `jog needs STOPPED or IDLE (now ${this.state})`;
+    if (this.jog) return 'a jog is already running';
+    const p = this.basicPermissives();
+    if (p) return p;
+    if (this.alarms.present('ABORT')) return 'abort alarm present';
+    return null;
+  }
+
+  // ================================================================= scan
+  scan(inp: InputImage, dtMs: number, nowMs: number): OutputImage {
+    this.inp = inp;
+    this.now = nowMs;
+
+    // 1. pushbuttons (STOP always works; START/RESET need an HMI session)
+    if (this.stopEdge.update(inp.DI_StopPB) && STOP_FROM.has(this.state)) {
+      this.emit('COMMAND', 'Stop pushbutton');
+      this.enter('STOPPING');
     }
-    const prev = this.config[key];
-    this.config[key] = value;
-    this.emit('CONFIG', `${key}: ${prev} → ${value} ${unit}`, { key, from: prev, to: value });
-    return { commandId: cmd.id, type: cmd.type, accepted: true, atMs: this.nowMs };
-  }
-
-  // ------------------------------------------------------------------ events
-
-  private handleTrackerNotices(): void {
-    for (const n of this.tracker.drainNotices()) {
-      switch (n.kind) {
-        case 'ENTRY':
-          this.emit('TRACK', `Slot #${n.slotId} registered at entry photoeye`, { slot: n.slotId });
-          break;
-        case 'CLASSIFIED':
-          this.emit('TRACK', `Slot #${n.slotId} classified ${n.cls} → ${n.destination}`, {
-            slot: n.slotId,
-            cls: n.cls,
-            dest: n.destination,
-          });
-          break;
-        case 'REROUTED':
-          this.emit('TRACK', `Slot #${n.slotId}: lane ${n.lane} bin full → rerouted to REJECT`, { slot: n.slotId, lane: n.lane });
-          break;
-        case 'UNCLASSIFIED':
-          this.emit('TRACK', `Slot #${n.slotId} passed classifier without result → REJECT`, { slot: n.slotId });
-          break;
-        case 'CLASSIFY_NO_SLOT':
-          this.emit('TRACK', 'Classifier edge with no tracked product in window (ignored)');
-          break;
-        case 'DIVERT':
-          this.emit('TRACK', `Diverter ${n.lane} fired for slot #${n.slotId}`, { slot: n.slotId, lane: n.lane });
-          break;
-        case 'MISSED_DIVERT':
-          this.emit('TRACK', `Diverter ${n.lane} not ready for slot #${n.slotId} → REJECT`, { slot: n.slotId, lane: n.lane });
-          break;
-        case 'CONFIRMED':
-          this.emit('COUNT', `Slot #${n.slotId} confirmed at ${n.destination === 'REJECT' ? 'reject' : `lane ${n.destination}`} exit`, {
-            slot: n.slotId,
-            dest: n.destination,
-          });
-          break;
-        case 'UNTRACKED_EXIT':
-          this.alarms.raiseEvent('ALM-014', `Exit sensor ${n.sensor} edge with no matching tracked product. Not counted`, this.nowMs);
-          break;
-        case 'AMBIGUOUS':
-          this.alarms.raiseEvent('ALM-010', `Slot #${n.slotId}: both class bits TRUE → REJECT`, this.nowMs);
-          break;
-        case 'MISSED_EXIT':
-          this.alarms.raiseEvent('ALM-011', n.detail, this.nowMs);
-          break;
-        case 'TRAVEL_TIMEOUT':
-          this.alarms.raiseEvent('ALM-005', n.detail, this.nowMs);
-          break;
+    if (this.startEdge.update(inp.DI_StartPB)) {
+      const why = this.startBlocker();
+      if (why) this.emit('REJECTED', `Start pushbutton ignored: ${why}`);
+      else {
+        this.emit('COMMAND', 'Start pushbutton');
+        this.enter('STARTING');
       }
     }
+    if (this.resetEdge.update(inp.DI_ResetPB)) {
+      if (!this.hmiSessionActive) this.emit('REJECTED', 'Reset pushbutton ignored: no operator logged in');
+      else if (this.state === 'ABORTED') this.applyCommand({ type: 'CLEAR', id: 'PB-CLEAR', origin: 'HMI', issuedAtMs: nowMs }, nowMs);
+      else if (this.state === 'STOPPED' || this.state === 'COMPLETE') this.applyCommand({ type: 'RESET', id: 'PB-RESET', origin: 'HMI', issuedAtMs: nowMs }, nowMs);
+    }
+
+    // 2. alarm conditions
+    this.evaluateAlarms(inp);
+
+    // 3. reactions
+    this.react();
+    this.flushAlarmTransitions();
+
+    // 4. PackML state machine
+    this.runStateMachine(inp, dtMs);
+
+    // 5-6. cycle, stations, confirmations
+    this.out = safeOutputs();
+    this.runConfirmations(inp);
+    if (CYCLE_STATES.has(this.state)) this.runCycle(inp);
+    else if (this.state === 'RESETTING') this.homing(inp);
+
+    // 7. jog
+    if (this.jog) this.runJog(inp);
+
+    // Event alarms raised by steps 5-7 act in this same scan.
+    this.react();
+
+    // 8. utilities and stack light
+    this.finishOutputs(inp);
+    this.flushAlarmTransitions();
+
+    // 9. time accounting
+    this.account(dtMs);
+    return { ...this.out };
   }
 
-  private drainAlarmTransitions(): void {
-    for (const t of this.alarms.drainTransitions()) {
-      this.emit(t.kind === 'ACKNOWLEDGED' ? 'ACK' : 'ALARM', `${t.id} ${ALARMS[t.id].title}: ${t.kind}${t.detail ? ` (${t.detail})` : ''}`, {
-        alarm: t.id,
-        transition: t.kind,
-      });
+  // ------------------------------------------------------------- alarms
+  private evaluateAlarms(i: InputImage): void {
+    const producing = PRODUCING.has(this.state) || this.state === 'SUSPENDED';
+    const c = (active: boolean, detail: string): AlarmCondition => ({ active, detail });
+    let cellFault = '';
+    for (const h of HEAD_LIST) {
+      for (const [tag, v] of [
+        [tagN('AI_TareIn', h), i[tagN('AI_TareIn', h)]],
+        [tagN('AI_Gross', h), i[tagN('AI_Gross', h)]],
+      ] as const) {
+        if (v < P.loadCellMinG || v > P.loadCellMaxG) cellFault = `${tag} = ${v} g`;
+      }
+    }
+    const powered = i.DI_EStopHealthy && i.DI_DoorsClosed;
+    const infeedWanted = this.state === 'EXECUTE' || (this.state === 'SUSPENDED' && this.infeedWanted());
+    this.alarms.evaluate(
+      {
+        'ALM-001': c(!i.DI_EStopHealthy, 'E-stop feedback lost'),
+        'ALM-002': c(!i.DI_DoorsClosed, 'Guard door open'),
+        'ALM-003': c(i.DI_IndexServoFault || (powered && !i.DI_IndexServoReady), 'Index servo drive fault'),
+        'ALM-005': c(!i.DI_AirHealthy, 'Air pressure below threshold'),
+        'ALM-012': c(i.DI_TankLow, `Tank level ${i.AI_TankLevel.toFixed(1)} %`),
+        'ALM-013': c(i.DI_TankLowLow, `Tank level ${i.AI_TankLevel.toFixed(1)} %`),
+        'ALM-014': c(infeedWanted && !i.DI_InfeedBottlesOK, 'Fewer than 4 bottles waiting at the infeed'),
+        'ALM-015': c(producing && i.DI_OutfeedFull, 'Outfeed table full'),
+        'ALM-016': c(producing && !i.DI_CapChuteOK, 'Cap chute below minimum'),
+        'ALM-017': c(cellFault !== '', cellFault || 'Load cell in range'),
+        'ALM-018': c(i.DI_BottleDown, 'Fallen bottle at the infeed'),
+        'ALM-019': c(!i.DI_VisionReady, 'Vision system not ready'),
+        'ALM-021': c(powered && !i.DI_PumpReady, 'Pump drives not ready'),
+      },
+      this.now,
+    );
+  }
+
+  private raise(id: AlarmId, detail: string): void {
+    this.alarms.raiseEvent(id, detail, this.now);
+    const a = ALARMS[id].action;
+    if (a === 'ABORT') this.pendingAbort ??= id;
+    else if (a === 'HOLD') this.pendingHold ??= id;
+  }
+
+  private pendingAbort: AlarmId | null = null;
+  private pendingHold: AlarmId | null = null;
+
+  /** Alarm reactions. In STOPPED the machine is already at rest: abort alarms block RESET but do not abort. */
+  private react(): void {
+    const abortId = this.pendingAbort ?? this.alarms.raisedWith('ABORT')?.id ?? null;
+    const holdId = this.pendingHold ?? this.alarms.raisedWith('HOLD')?.id ?? null;
+    this.pendingAbort = null;
+    this.pendingHold = null;
+    if (abortId && !ABORT_IMMUNE.has(this.state)) {
+      if (this.state === 'STOPPED') this.jog = null;
+      else {
+        this.abort(abortId);
+        return;
+      }
+    }
+    if (holdId) {
+      if (this.state === 'EXECUTE' || this.state === 'UNHOLDING' || this.state === 'COMPLETING') this.enter('HOLDING', `${holdId} ${ALARMS[holdId].title}`);
+      else if (this.state === 'SUSPENDED' || this.state === 'STARTING') this.enter('HELD', `${holdId} ${ALARMS[holdId].title}`);
     }
   }
 
+  private flushAlarmTransitions(): void {
+    for (const t of this.alarms.drainTransitions()) {
+      const def = ALARMS[t.id];
+      this.emit(t.kind === 'ACKNOWLEDGED' ? 'ACK' : 'ALARM', `${t.id} ${t.kind.toLowerCase()}: ${def.title}${t.kind === 'RAISED' ? ` (${t.detail})` : ''}`, { alarm: t.id, transition: t.kind, action: def.action });
+    }
+  }
+
+  private abort(id: AlarmId): void {
+    const tracked = this.inMachine > 0 || this.step === 'INDEX' || this.step === 'WORK';
+    this.enter('ABORTING', `${id} ${ALARMS[id].title}`);
+    if (tracked) this.lineClearancePending = true;
+    this.step = 'WAIT';
+    this.fill = { phase: 'IDLE', t0: 0, heads: [], doseTimeout: 0 };
+    this.cap = { phase: 'IDLE', t0: 0 };
+    this.rej = { phase: 'IDLE', t0: 0, heads: [] };
+    this.jog = null;
+    for (const p of [...this.pendingReject, ...this.pendingOutfeed]) p.deadline = Number.POSITIVE_INFINITY;
+  }
+
+  // -------------------------------------------------------- state machine
+  private enter(s: PackMLState, why?: string): void {
+    if (s === this.state) return;
+    const from = this.state;
+    this.state = s;
+    this.stateEnteredMs = this.now;
+    if (s === 'EXECUTE' || s === 'COMPLETING') this.stepEnteredMs = this.now;
+    this.emit('STATE', `${from} → ${s}${why ? ` (${why})` : ''}`, { from, to: s });
+    if (s === 'EXECUTE' && !this.batchStarted) this.batchStarted = true;
+  }
+
+  private infeedWanted(): boolean {
+    const t = this.batch?.target ?? 0;
+    return t === 0 || this.counters.good + this.pendingGood < t;
+  }
+
+  private suspendReason(i: InputImage): AlarmId | null {
+    if (i.DI_TankLowLow) return 'ALM-013';
+    if (!i.DI_CapChuteOK) return 'ALM-016';
+    if (i.DI_OutfeedFull) return 'ALM-015';
+    if (this.infeedWanted() && !i.DI_InfeedBottlesOK) return 'ALM-014';
+    return null;
+  }
+
+  private runStateMachine(i: InputImage, dtMs: number): void {
+    const inState = this.now - this.stateEnteredMs;
+    switch (this.state) {
+      case 'RESETTING': {
+        const homed = i.DI_IndexInPosition && i.DI_NozzleBeamUp && i.DI_CapperUp && i.DI_RejectPushersHome;
+        const p = this.basicPermissives();
+        if (inState >= P.resettingMinMs && homed && !p) this.enter('IDLE');
+        else if (inState >= P.resettingTimeoutMs) {
+          this.raise('ALM-022', `RESETTING: ${p ?? 'machine did not reach home position'}`);
+          this.enter('STOPPED', 'reset check failed');
+        }
+        break;
+      }
+      case 'STARTING': {
+        const p = this.basicPermissives() ?? (i.DI_TankLowLow ? 'product tank low-low' : null) ?? (!this.hmiSessionActive ? 'operator logged out' : null);
+        if (p) {
+          this.raise('ALM-022', `STARTING: ${p}`);
+          this.enter('STOPPED', 'start check failed');
+        } else if (inState >= P.startingMs) this.enter('EXECUTE');
+        break;
+      }
+      case 'EXECUTE':
+        if (this.step === 'WAIT') {
+          if (!this.infeedWanted()) {
+            this.enter('COMPLETING', 'batch target covered, running out');
+            break;
+          }
+          const s = this.suspendReason(i);
+          if (s) {
+            this.suspendClearMs = 0;
+            this.enter('SUSPENDED', ALARMS[s].title);
+          }
+        }
+        break;
+      case 'SUSPENDED':
+        if (this.suspendReason(i)) this.suspendClearMs = 0;
+        else {
+          this.suspendClearMs += dtMs;
+          if (this.suspendClearMs >= P.suspendResumeMs) this.enter('EXECUTE', 'condition clear');
+        }
+        break;
+      case 'HOLDING':
+        if (this.step === 'WAIT' || this.step === 'SETTLE') this.enter('HELD');
+        break;
+      case 'UNHOLDING':
+        if (inState >= P.unholdingMs) this.enter('EXECUTE');
+        break;
+      case 'COMPLETING':
+        if (this.step === 'WAIT' && this.registerEmptyAndNoPending()) this.enter('COMPLETE', `${this.counters.good} good, ${this.counters.rejected} rejected`);
+        break;
+      case 'STOPPING':
+        if (this.step === 'WAIT' || this.step === 'SETTLE') this.enter('STOPPED');
+        break;
+      case 'ABORTING':
+        if (inState >= P.abortingMs) this.enter('ABORTED');
+        break;
+      case 'CLEARING':
+        if (inState >= P.clearingMs) this.enter('STOPPED');
+        break;
+      default:
+        break;
+    }
+  }
+
+  private registerEmptyAndNoPending(): boolean {
+    return this.inMachine === 0;
+  }
+
+  private homing(i: InputImage): void {
+    // Finish a partial index move so the pitch conveyor is in position.
+    this.out.DO_IndexStart = !i.DI_IndexInPosition;
+  }
+
+  // ---------------------------------------------------------------- cycle
+  private setStep(s: CycleStep): void {
+    this.step = s;
+    this.stepEnteredMs = this.now;
+  }
+
+  private runCycle(i: InputImage): void {
+    const producing = PRODUCING.has(this.state);
+    const inStep = this.now - this.stepEnteredMs;
+    switch (this.step) {
+      case 'WAIT': {
+        if (!producing) break;
+        const minCycle = 60_000 / this.setpoints.cycleRateLimit;
+        const ready = i.DI_IndexInPosition && i.DI_NozzleBeamUp && i.DI_CapperUp && i.DI_RejectPushersHome && HEAD_LIST.every((h) => !i[tagN('DI_PumpBusy', h)]);
+        if (!ready || this.now - this.lastIndexStartMs < minCycle) break;
+        if (this.suspendReason(i)) break; // EXECUTE suspends (next scan); COMPLETING just waits
+        const infeed = this.state === 'EXECUTE' && this.infeedWanted() && i.DI_InfeedBottlesOK;
+        if (this.state === 'COMPLETING' && this.registerCount === 0) break;
+        // Good bottles at discharge leave on this index: expect them at the outfeed.
+        const dis = this.register[G.DISCHARGE]!;
+        for (let k = 0; k < HEADS; k++) {
+          const r = dis[k];
+          if (r) {
+            this.pendingOutfeed.push({ rec: r, deadline: this.now + P.outfeedConfirmWindowMs });
+            dis[k] = null;
+          }
+        }
+        if (this.lastIndexStartMs > 0) this.lastCycleMs = this.now - this.lastIndexStartMs;
+        this.lastIndexStartMs = this.now;
+        this.sawMoving = false;
+        this.infeedThisIndex = infeed;
+        this.setStep('INDEX');
+        break;
+      }
+      case 'INDEX': {
+        this.out.DO_IndexStart = true;
+        this.out.DO_InfeedEnable = this.infeedThisIndex;
+        if (!i.DI_IndexInPosition) this.sawMoving = true;
+        if (this.sawMoving && i.DI_IndexInPosition) {
+          this.out.DO_IndexStart = false;
+          this.shiftRegister(i);
+          this.setStep('SETTLE');
+        } else if (inStep >= P.indexTimeoutMs) {
+          this.raise('ALM-004', `index not in position after ${P.indexTimeoutMs} ms`);
+        }
+        break;
+      }
+      case 'SETTLE':
+        if (producing && inStep >= P.settleMs) {
+          this.fill = { phase: 'IDLE', t0: this.now, heads: [], doseTimeout: 0 };
+          this.cap = { phase: 'IDLE', t0: this.now };
+          this.rej = { phase: 'IDLE', t0: this.now, heads: [] };
+          this.startWork(i);
+          this.setStep('WORK');
+        }
+        break;
+      case 'WORK':
+        this.runFill(i);
+        this.runCap(i);
+        this.runReject(i);
+        if (this.fill.phase === 'DONE' && this.cap.phase === 'DONE' && this.rej.phase === 'DONE') this.setStep('WAIT');
+        break;
+    }
+  }
+
+  private infeedThisIndex = false;
+
+  private shiftRegister(i: InputImage): void {
+    for (let g = GROUPS - 1; g > 0; g--) this.register[g] = this.register[g - 1]!;
+    const g0: Array<BottleRecord | null> = Array<BottleRecord | null>(HEADS).fill(null);
+    let loaded = 0;
+    for (const h of HEAD_LIST) {
+      if (i[tagN('DI_BottlePresent', h)]) {
+        g0[h - 1] = { id: this.nextBottleId++, head: h, tareG: null, filled: false, doseMl: null, corrGen: 0, grossG: null, netG: null, capTorque: null, visionOk: null, reject: null };
+        loaded += 1;
+      }
+    }
+    this.register[0] = g0;
+    this.counters.loaded += loaded;
+    this.counters.cycles += 1;
+    this.emit('CYCLE', `Index ${this.counters.cycles}: ${loaded} bottle(s) in, ${this.registerCount} tracked`, { cycle: this.counters.cycles, loaded });
+  }
+
+  private setReject(r: BottleRecord, reason: RejectReason): void {
+    if (r.reject === null) r.reject = reason;
+  }
+
+  /** Instant stations (tare-in, tare-out, vision) read their inputs once the cells have settled. */
+  private startWork(i: InputImage): void {
+    const recipe = this.batch?.recipe;
+    if (!recipe) return;
+    // Tare-in
+    for (const h of HEAD_LIST) {
+      const r = this.register[G.TARE_IN]![h - 1];
+      if (!r) continue;
+      const t = i[tagN('AI_TareIn', h)];
+      r.tareG = r2(t);
+      if (t < recipe.tareMinG || t > recipe.tareMaxG) {
+        this.setReject(r, 'TARE');
+        this.emit('REJECT', `Bottle ${r.id} (head ${h}) tare ${t.toFixed(2)} g outside ${recipe.tareMinG}…${recipe.tareMaxG} g`, { bottle: r.id, reason: 'TARE' });
+      }
+    }
+    // Vision
+    for (const h of HEAD_LIST) {
+      const r = this.register[G.VISION]![h - 1];
+      if (!r) continue;
+      r.visionOk = i[tagN('DI_VisCapOK', h)];
+      if (!r.visionOk) {
+        const first = r.reject === null;
+        this.setReject(r, 'CAP_VISION');
+        if (first) this.emit('REJECT', `Bottle ${r.id} (head ${h}) cap not seen straight by vision`, { bottle: r.id, reason: 'CAP_VISION' });
+      }
+    }
+    // Tare-out check-weigher + weight control
+    const target = recipe.fillVolumeMl * (1 + this.setpoints.fillTrimPct / 100) * recipe.densityGPerMl;
+    const nominal = nominalNetG(recipe);
+    const tol = recipe.tolerancePct / 100;
+    for (const h of HEAD_LIST) {
+      const r = this.register[G.TARE_OUT]![h - 1];
+      if (!r || r.tareG === null || !r.filled) continue;
+      const gross = i[tagN('AI_Gross', h)];
+      if (gross < P.loadCellMinG || gross > P.loadCellMaxG) continue;
+      r.grossG = r2(gross);
+      const net = gross - r.tareG - recipe.capMassG;
+      r.netG = r2(net);
+      const errNom = (net - nominal) / nominal;
+      const inTol = Math.abs(errNom) <= tol;
+      const n = this.nozzles[h - 1]!;
+      const priorReject = r.reject !== null;
+      if (!inTol) {
+        const reason: RejectReason = errNom < 0 ? 'UNDERFILL' : 'OVERFILL';
+        if (!priorReject) this.emit('REJECT', `Bottle ${r.id} (nozzle ${h}) net ${net.toFixed(2)} g, ${(errNom * 100).toFixed(2)} % from nominal`, { bottle: r.id, reason });
+        this.setReject(r, reason);
+      }
+      if (priorReject) continue; // cap / tare rejects say nothing about the nozzle
+      n.lastNetG = r2(net);
+      const s = n.stats;
+      s.n += 1;
+      const d = net - s.mean;
+      s.mean += d / s.n;
+      s.m2 += d * (net - s.mean);
+      s.min = s.n === 1 ? net : Math.min(s.min, net);
+      s.max = s.n === 1 ? net : Math.max(s.max, net);
+      this.weightLog.push({ seq: ++this.weightSeq, tMs: this.now, head: h, netG: r2(net), ok: inTol });
+      if (this.weightLog.length > 240) this.weightLog.shift();
+      if (inTol) n.consecutiveRejects = 0;
+      else {
+        n.consecutiveRejects += 1;
+        if (n.consecutiveRejects >= P.consecutiveRejectLimit) {
+          this.holdNozzles.add(h);
+          this.raise('ALM-010', `nozzle ${h}: ${n.consecutiveRejects} consecutive weight rejects`);
+        }
+      }
+      if (this.setpoints.weightControl === 1 && r.corrGen === n.generation) this.weightControl(h, (net - target) / target, !inTol);
+    }
+  }
+
+  private weightControl(h: Head, err: number, coarse: boolean): void {
+    const n = this.nozzles[h - 1]!;
+    const buf = this.wcBuffer[h - 1]!;
+    let e: number | null = null;
+    let gain: number = P.wcGainFine;
+    if (coarse) {
+      e = err;
+      gain = P.wcGainCoarse;
+    } else {
+      buf.push(err);
+      if (buf.length >= P.wcSamples) {
+        const m = buf.reduce((a, b) => a + b, 0) / buf.length;
+        this.wcBuffer[h - 1] = [];
+        if (Math.abs(m) > P.wcDeadband) e = m;
+      }
+    }
+    if (e === null) return;
+    const old = n.correction;
+    let c = old / (1 + gain * e);
+    let limited = false;
+    if (c > 1 + P.wcLimit) {
+      c = 1 + P.wcLimit;
+      limited = true;
+    } else if (c < 1 - P.wcLimit) {
+      c = 1 - P.wcLimit;
+      limited = true;
+    }
+    n.correction = Math.round(c * 10000) / 10000;
+    n.generation += 1;
+    this.wcBuffer[h - 1] = [];
+    this.emit('WEIGHT', `Nozzle ${h} correction ${old.toFixed(4)} → ${n.correction.toFixed(4)} (error ${(e * 100).toFixed(2)} %, ${coarse ? 'coarse' : 'fine'})`, { head: h, correction: n.correction });
+    if (limited) {
+      this.holdNozzles.add(h);
+      this.raise('ALM-011', `nozzle ${h} correction at ${((n.correction - 1) * 100).toFixed(1)} %`);
+    }
+  }
+
+  private runFill(i: InputImage): void {
+    const f = this.fill;
+    const recipe = this.batch?.recipe;
+    const t = this.now - f.t0;
+    switch (f.phase) {
+      case 'IDLE': {
+        const grp = this.register[G.FILL]!;
+        const heads = HEAD_LIST.filter((h) => grp[h - 1] && grp[h - 1]!.reject === null && !grp[h - 1]!.filled);
+        this.counters.skippedDoses += HEADS - heads.length;
+        if (!recipe || heads.length === 0) {
+          f.phase = 'DONE';
+          return;
+        }
+        this.fill = { phase: 'DIVE', t0: this.now, heads, doseTimeout: 0 };
+        this.out.DO_NozzleDive = true;
+        return;
+      }
+      case 'DIVE':
+        this.out.DO_NozzleDive = true;
+        if (i.DI_NozzleBeamDown) {
+          let maxVol = 0;
+          for (const h of f.heads) {
+            const vol = this.doseVolume(h);
+            maxVol = Math.max(maxVol, vol);
+            const r = this.register[G.FILL]![h - 1]!;
+            r.filled = true;
+            r.doseMl = r2(vol);
+            r.corrGen = this.nozzles[h - 1]!.generation;
+          }
+          f.phase = 'DOSE';
+          f.t0 = this.now;
+          f.doseTimeout = (maxVol / P.pumpNominalFlowMlPerS) * 1000 + P.doseTimeoutMarginMs;
+          this.setDoseOutputs(f.heads, true);
+        } else if (t >= P.nozzleTimeoutMs) this.raise('ALM-006', `beam not down after ${P.nozzleTimeoutMs} ms`);
+        return;
+      case 'DOSE': {
+        this.out.DO_NozzleDive = true;
+        const busy = f.heads.some((h) => i[tagN('DI_PumpBusy', h)]);
+        this.setDoseOutputs(f.heads, true);
+        if (t >= 60 && !busy) {
+          this.setDoseOutputs(f.heads, false);
+          f.phase = 'UP';
+          f.t0 = this.now;
+        } else if (t >= f.doseTimeout) this.raise('ALM-021', `dose not finished after ${Math.round(f.doseTimeout)} ms`);
+        return;
+      }
+      case 'UP':
+        this.out.DO_NozzleDive = false;
+        if (i.DI_NozzleBeamUp) f.phase = 'DONE';
+        else if (t >= P.nozzleTimeoutMs) this.raise('ALM-006', `beam not up after ${P.nozzleTimeoutMs} ms`);
+        return;
+      case 'DONE':
+        return;
+    }
+  }
+
+  private doseVolume(h: Head): number {
+    const recipe = this.batch!.recipe;
+    return recipe.fillVolumeMl * (1 + this.setpoints.fillTrimPct / 100) * this.nozzles[h - 1]!.correction;
+  }
+
+  private setDoseOutputs(heads: Head[], on: boolean): void {
+    for (const h of heads) {
+      this.out[tagN('DO_PumpDose', h)] = on;
+      this.out[tagN('AO_PumpVolume', h)] = r2(this.doseVolume(h));
+    }
+  }
+
+  private runCap(i: InputImage): void {
+    const c = this.cap;
+    const recipe = this.batch?.recipe;
+    const t = this.now - c.t0;
+    switch (c.phase) {
+      case 'IDLE': {
+        const any = this.register[G.CAP]!.some((r) => r !== null);
+        if (!any || !recipe) {
+          c.phase = 'DONE';
+          return;
+        }
+        this.cap = { phase: 'DOWN', t0: this.now };
+        this.out.DO_CapperDown = true;
+        return;
+      }
+      case 'DOWN':
+        this.out.DO_CapperDown = true;
+        if (i.DI_CapperDown) {
+          c.phase = 'SPIN';
+          c.t0 = this.now;
+          this.out.DO_CapperSpin = true;
+        } else if (t >= P.capperTimeoutMs) this.raise('ALM-007', `capper not down after ${P.capperTimeoutMs} ms`);
+        return;
+      case 'SPIN':
+        this.out.DO_CapperDown = true;
+        this.out.DO_CapperSpin = true;
+        if (t >= P.capSpinMs + 60) {
+          for (const h of HEAD_LIST) {
+            const r = this.register[G.CAP]![h - 1];
+            if (!r || !recipe) continue;
+            const tq = i[tagN('AI_CapTorque', h)];
+            r.capTorque = r2(tq);
+            if (tq < recipe.torqueMinNcm || tq > recipe.torqueMaxNcm) {
+              const first = r.reject === null;
+              this.setReject(r, 'CAP_TORQUE');
+              if (first) this.emit('REJECT', `Bottle ${r.id} (spindle ${h}) torque ${tq.toFixed(1)} N·cm outside ${recipe.torqueMinNcm}…${recipe.torqueMaxNcm}`, { bottle: r.id, reason: 'CAP_TORQUE' });
+            }
+          }
+          this.out.DO_CapperSpin = false;
+          c.phase = 'UP';
+          c.t0 = this.now;
+        }
+        return;
+      case 'UP':
+        if (i.DI_CapperUp) c.phase = 'DONE';
+        else if (t >= P.capperTimeoutMs) this.raise('ALM-007', `capper not up after ${P.capperTimeoutMs} ms`);
+        return;
+      case 'DONE':
+        return;
+    }
+  }
+
+  private runReject(i: InputImage): void {
+    const j = this.rej;
+    const t = this.now - j.t0;
+    switch (j.phase) {
+      case 'IDLE': {
+        const grp = this.register[G.DISCHARGE]!;
+        const heads = HEAD_LIST.filter((h) => grp[h - 1] && grp[h - 1]!.reject !== null);
+        if (heads.length === 0) {
+          j.phase = 'DONE';
+          return;
+        }
+        for (const h of heads) {
+          this.pendingReject.push({ rec: grp[h - 1]!, deadline: this.now + P.rejectConfirmWindowMs });
+          grp[h - 1] = null;
+        }
+        this.rej = { phase: 'PUSH', t0: this.now, heads };
+        for (const h of heads) this.out[tagN('DO_RejectPush', h)] = true;
+        return;
+      }
+      case 'PUSH':
+        for (const h of j.heads) this.out[tagN('DO_RejectPush', h)] = true;
+        if (t >= 250) {
+          j.phase = 'CONFIRM';
+          j.t0 = this.now;
+        }
+        return;
+      case 'CONFIRM':
+        if (this.pendingReject.length === 0 && i.DI_RejectPushersHome) j.phase = 'DONE';
+        return;
+      case 'DONE':
+        return;
+    }
+  }
+
+  private runConfirmations(i: InputImage): void {
+    if (this.rejectEdge.update(i.DI_RejectConfirm)) {
+      const p = this.pendingReject.shift();
+      if (p && p.rec.reject) {
+        this.counters.rejected += 1;
+        this.counters.rejectsByReason[p.rec.reject] += 1;
+        this.emit('COUNT', `Reject confirmed: bottle ${p.rec.id} (${p.rec.reject})`, { bottle: p.rec.id, reason: p.rec.reject });
+      } else this.emit('PLANT', 'Reject chute pulse with no rejected bottle expected');
+    }
+    if (this.outfeedEdge.update(i.DI_OutfeedCount)) {
+      const p = this.pendingOutfeed.shift();
+      if (p) {
+        this.counters.good += 1;
+        this.emit('COUNT', `Good bottle ${p.rec.id} confirmed at outfeed`, { bottle: p.rec.id });
+      } else this.raise('ALM-009', 'outfeed pulse with no good bottle expected');
+    }
+    const r0 = this.pendingReject[0];
+    if (r0 && this.now > r0.deadline) {
+      r0.deadline = Number.POSITIVE_INFINITY;
+      this.raise('ALM-008', `bottle ${r0.rec.id} (head ${r0.rec.head}) not seen in the reject chute`);
+    }
+    const o0 = this.pendingOutfeed[0];
+    if (o0 && this.now > o0.deadline) {
+      o0.deadline = Number.POSITIVE_INFINITY;
+      this.raise('ALM-009', `bottle ${o0.rec.id} not counted at the outfeed`);
+    }
+  }
+
+  // ------------------------------------------------------------------ jog
+  private runJog(i: InputImage): void {
+    const j = this.jog!;
+    const t = this.now - j.t0;
+    const done = (): void => {
+      this.emit('COMMAND', `Jog ${j.kind} finished`);
+      this.jog = null;
+    };
+    if (this.state !== 'STOPPED' && this.state !== 'IDLE') {
+      this.jog = null;
+      return;
+    }
+    switch (j.kind) {
+      case 'INDEX':
+        this.out.DO_IndexStart = true;
+        if (!i.DI_IndexInPosition) j.sawMoving = true;
+        if (j.sawMoving && i.DI_IndexInPosition) {
+          this.out.DO_IndexStart = false;
+          done();
+        } else if (t >= P.indexTimeoutMs) {
+          this.raise('ALM-004', 'jog index not in position');
+          this.jog = null;
+        }
+        break;
+      case 'NOZZLE':
+      case 'CAPPER': {
+        const down = j.kind === 'NOZZLE' ? i.DI_NozzleBeamDown : i.DI_CapperDown;
+        const up = j.kind === 'NOZZLE' ? i.DI_NozzleBeamUp : i.DI_CapperUp;
+        const limit = j.kind === 'NOZZLE' ? P.nozzleTimeoutMs : P.capperTimeoutMs;
+        const alarm: AlarmId = j.kind === 'NOZZLE' ? 'ALM-006' : 'ALM-007';
+        if (j.phase === 'OUT') {
+          if (j.kind === 'NOZZLE') this.out.DO_NozzleDive = true;
+          else this.out.DO_CapperDown = true;
+          if (down) {
+            j.phase = 'BACK';
+            j.t0 = this.now;
+          } else if (t >= limit) {
+            this.raise(alarm, `jog ${j.kind.toLowerCase()} did not reach down`);
+            this.jog = null;
+          }
+        } else if (up) done();
+        else if (t >= limit) {
+          this.raise(alarm, `jog ${j.kind.toLowerCase()} did not return`);
+          this.jog = null;
+        }
+        break;
+      }
+      case 'REJECT':
+        if (t < P.jogPusherMs) this.out[tagN('DO_RejectPush', j.head!)] = true;
+        else if (i.DI_RejectPushersHome) done();
+        else if (t >= P.jogPusherMs + 600) {
+          this.raise('ALM-008', `pusher ${j.head} did not return home`);
+          this.jog = null;
+        }
+        break;
+    }
+  }
+
+  // -------------------------------------------------------------- outputs
+  private finishOutputs(i: InputImage): void {
+    const aborted = this.state === 'ABORTING' || this.state === 'ABORTED';
+    if (aborted) this.out = safeOutputs();
+    // Product tank inlet: hysteresis between 40 % and 80 %.
+    if (!aborted) {
+      if (i.AI_TankLevel < P.tankInletOpenPct) this.tankInlet = true;
+      else if (i.AI_TankLevel > P.tankInletClosePct) this.tankInlet = false;
+    } else this.tankInlet = false;
+    this.out.DO_TankInletValve = this.tankInlet;
+    this.out.DO_OutfeedRun = !aborted;
+    const highAlarm = this.alarms.hasPresent(SEVERITY_RANK.HIGH);
+    this.out.DO_LampRed = aborted || highAlarm;
+    this.out.DO_LampGreen = this.state === 'EXECUTE' || this.state === 'COMPLETING';
+    this.out.DO_LampAmber = ACTING_STATES.has(this.state) || this.state === 'HELD' || this.state === 'SUSPENDED' || this.state === 'COMPLETE';
+    this.out.DO_Buzzer = this.alarms.hasUnacknowledged(SEVERITY_RANK.MEDIUM);
+
+    const p = this.permissives;
+    p.eStop = i.DI_EStopHealthy;
+    p.doors = i.DI_DoorsClosed;
+    p.air = i.DI_AirHealthy;
+    p.indexServo = i.DI_IndexServoReady && !i.DI_IndexServoFault;
+    p.pumps = i.DI_PumpReady;
+    p.vision = i.DI_VisionReady;
+    p.tank = !i.DI_TankLowLow;
+    p.noAbortAlarm = !this.alarms.present('ABORT');
+    p.noHoldAlarm = this.alarms.blockers('HOLD').length === 0;
+    p.lineClear = !this.lineClearancePending;
+    p.batchLoaded = this.batch !== null;
+    p.hmiSession = this.hmiSessionActive;
+    p.production = this.mode === 'PRODUCTION';
+  }
+
+  private tankInlet = false;
+  private oeeIdealBpm = 0;
+
+  private account(dtMs: number): void {
+    if (!this.batch || !this.batchStarted || this.state === 'COMPLETE') return;
+    const o = this.oeeMs;
+    o.planned += dtMs;
+    if (this.state === 'EXECUTE' || this.state === 'COMPLETING') o.run += dtMs;
+    else if (this.state === 'HOLDING' || this.state === 'HELD' || this.state === 'UNHOLDING') o.held += dtMs;
+    else if (this.state === 'SUSPENDED') o.suspended += dtMs;
+    else o.down += dtMs;
+  }
+
+  oee(): OeeFigures {
+    const o = this.oeeMs;
+    const out = this.counters.good + this.counters.rejected;
+    const idealMs = this.oeeIdealBpm > 0 ? 60_000 / this.oeeIdealBpm : 0;
+    const availability = o.planned > 0 ? o.run / o.planned : 0;
+    const performance = o.run > 0 ? Math.min(1, (out * idealMs) / o.run) : 0;
+    const quality = out > 0 ? this.counters.good / out : 0;
+    return {
+      plannedMs: o.planned,
+      runMs: o.run,
+      heldMs: o.held,
+      suspendedMs: o.suspended,
+      downMs: o.down,
+      availability,
+      performance,
+      quality,
+      oee: availability * performance * quality,
+    };
+  }
+
+  stationStatus(): StationStatus {
+    const m = (p: string): StationStep => (p === 'IDLE' ? 'IDLE' : p === 'DONE' ? 'DONE' : 'BUSY');
+    return { fill: m(this.fill.phase), cap: m(this.cap.phase), reject: m(this.rej.phase) };
+  }
+
+  get outputs(): OutputImage {
+    return { ...this.out };
+  }
+
+  // --------------------------------------------------------------- events
   private emit(kind: TraceKind, message: string, data?: ControllerEvent['data']): void {
-    this.events.push(data ? { kind, message, data } : { kind, message });
+    this.events.push({ kind, message, ...(data ? { data } : {}) });
   }
 
   drainEvents(): ControllerEvent[] {
-    this.drainAlarmTransitions();
     const e = this.events;
     this.events = [];
     return e;

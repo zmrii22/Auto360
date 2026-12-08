@@ -1,20 +1,53 @@
-# 07 · SAT checklist (template)
+# 07 · Site acceptance test checklist (template)
 
-> **No site acceptance test has been performed.** There is no physical machine. This is a template showing what a SAT for a cell like this would cover. Every result field is `NOT PERFORMED`.
+**Status: NOT STARTED. There is no site and no real machine.** This is the checklist a site acceptance test of a real OLF-4-type line would follow once the PLC program had been compiled, the hardware built and the virtual FAT repeated on the target. Every row stays NOT STARTED until it is done on real equipment with a named witness.
 
-| # | Area | Check | Result |
+Prerequisites: risk assessment and safety concept approved; electrical design verified by a qualified engineer; PLC program compiled and reviewed (see [12-PLC-VALIDATION-STATUS.md](12-PLC-VALIDATION-STATUS.md)); FAT on real hardware signed.
+
+## A. Installation qualification (IQ)
+
+| # | Check | Status |
+|---|---|---|
+| A1 | Equipment, firmware and software versions recorded against the design | NOT STARTED |
+| A2 | PLC program version and checksum match the released archive | NOT STARTED |
+| A3 | HMI software version matches the released build | NOT STARTED |
+| A4 | Load cells calibrated with traceable weights; certificates on file | NOT STARTED |
+| A5 | Utilities (air, power) connected and within specification | NOT STARTED |
+| A6 | Product-contact parts match the material specification | NOT STARTED |
+
+## B. Operational qualification (OQ)
+
+| # | Check | Related FAT | Status |
 |---|---|---|---|
-| 1 | Documentation | As-built drawings, I/O list and program revision match the installed system | NOT PERFORMED |
-| 2 | Safety | E-stop and guard functions verified by the safety integrator against the risk assessment, independently of this program | NOT PERFORMED |
-| 3 | I/O check | Every point in `plc/io_dictionary.csv` verified end to end (force/observe), with sign-off per point | NOT PERFORMED |
-| 4 | Drive | Direction, ramp times, speed scaling, STO behaviour, fault reset | NOT PERFORMED |
-| 5 | Pneumatics | Diverter stroke times within the 600 ms feedback timeout; low-air switch threshold | NOT PERFORMED |
-| 6 | Sensors | Photoeye alignment and response; class sensor accuracy on real product | NOT PERFORMED |
-| 7 | Encoder | Pulses per metre calibrated; tracking error measured over the belt length | NOT PERFORMED |
-| 8 | Sequence | FAT-01…FAT-18 repeated on the real cell with real product | NOT PERFORMED |
-| 9 | Throughput | Rated rate held for an agreed period with count accuracy (exit-confirmed) | NOT PERFORMED |
-| 10 | HMI | Operator walkthrough: every screen, alarm and recovery path | NOT PERFORMED |
-| 11 | Communications | Any bridge loopback/segmented, heartbeat loss tested, no unintended exposure | NOT PERFORMED |
-| 12 | Backup | Program and HMI backup taken, restore tested ([11-BACKUP-RESTORE](11-BACKUP-RESTORE.md)) | NOT PERFORMED |
-| 13 | Training | Operators and maintenance trained; recovery procedures handed over | NOT PERFORMED |
-| 14 | Sign-off | Customer, integrator and safety representative | NOT PERFORMED |
+| B1 | Each digital and analog point checked end to end, with actuators isolated until verified | — | NOT STARTED |
+| B2 | PackML states and commands, including RESET never starting the machine | FAT-01, FAT-22 | NOT STARTED |
+| B3 | E-stop and guard-door feedback abort the line (the safety function itself is tested by the safety system's own validation) | FAT-14, FAT-15 | NOT STARTED |
+| B4 | Every motion timeout trips with the correct alarm | FAT-16 | NOT STARTED |
+| B5 | No bottle, no fill | FAT-05 | NOT STARTED |
+| B6 | Tare check rejects out-of-window bottles | FAT-06 | NOT STARTED |
+| B7 | Challenge rejects (light, missing cap, slanted cap, under/overfill) all reach the reject chute and are confirmed | FAT-08 | NOT STARTED |
+| B8 | Reject pusher failure aborts the line | FAT-09 | NOT STARTED |
+| B9 | Suspend and resume on infeed, outfeed, cap chute and tank conditions | FAT-10 to FAT-13 | NOT STARTED |
+| B10 | Access control, lockout, session timeout | FAT-02, FAT-18 | NOT STARTED |
+| B11 | Audit trail complete and tamper-evident; time source synchronised | FAT-18, FAT-19 | NOT STARTED |
+| B12 | Electronic signatures and release rules | FAT-20 | NOT STARTED |
+| B13 | Alarm texts, actions and recovery verified for all 22 alarms | — | NOT STARTED |
+
+## C. Performance qualification (PQ)
+
+| # | Check | Status |
+|---|---|---|
+| C1 | Three consecutive batches per recipe at rated speed | NOT STARTED |
+| C2 | Fill weight: every bottle in tolerance; Cpk ≥ 1.33 per nozzle | NOT STARTED |
+| C3 | Weight control recovers a deliberately offset nozzle | NOT STARTED |
+| C4 | Batch reconciliation balanced for every batch | NOT STARTED |
+| C5 | OEE and reject rate recorded as the baseline | NOT STARTED |
+
+## Sign-off
+
+| Role | Name | Signature | Date |
+|---|---|---|---|
+| Validation | — | — | — |
+| Production | — | — | — |
+| Quality assurance | — | — | — |
+| Engineering | — | — | — |

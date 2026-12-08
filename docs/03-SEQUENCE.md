@@ -1,68 +1,120 @@
-# 03 · Sequence of operation
+# 03 · Sequence description
 
-Implemented in `VirtualController.sequence()` (TS, tested) and `FB_MachineSequence.st` (ST, not compiled).
+Source: [`packages/controller/src/controller.ts`](../packages/controller/src/controller.ts). ST mirror: [`plc/codesys/PRG_Main.st`](../plc/codesys/PRG_Main.st) and the `FB_*` blocks.
 
-## States
+## 1. Scan order
 
-| State | Entry | Outputs | Exit |
+`VirtualController.scan(inputs, dtMs, nowMs)` is one PLC scan. The simulation calls it every 20 ms. The order is fixed:
+
+| Step | What runs | Notes |
+|---|---|---|
+| 1 | Pushbutton edges | STOP always acts (from the states listed in §2). START and RESET need an HMI session. RESET in ABORTED acts as CLEAR. |
+| 2 | Alarm conditions | Level alarms evaluated from the input image (ALM-001…ALM-019, ALM-021). |
+| 3 | Alarm reactions | ABORT wins over HOLD. A HOLD alarm in EXECUTE/UNHOLDING/COMPLETING enters HOLDING; in SUSPENDED/STARTING it enters HELD. |
+| 4 | PackML state machine | Timed and conditional transitions (§2). |
+| 5 | Machine cycle and stations | Starts from the safe output image. Cycle runs in EXECUTE, COMPLETING, HOLDING and STOPPING; homing runs in RESETTING. |
+| 6 | Reject and outfeed confirmation | Pulses from the reject chute and outfeed photoeyes are matched against pending bottles. |
+| 7 | Jog | MAINTENANCE only. |
+| — | Reactions again | Event alarms raised in steps 5–7 (timeouts, rejects) act in the same scan. |
+| 8 | Outputs and stack light | In ABORTING/ABORTED the image is reset to safe. Tank inlet hysteresis 40 %/80 %. |
+| 9 | Time accounting | Running, held, suspended, stopped and fault time for OEE. |
+
+The controller never reads the wall clock or `Math.random`. Two runs with the same seed and commands give the same trace hash (FAT-21).
+
+## 2. PackML state model
+
+| No. | State | Entered by | Leaves when |
 |---|---|---|---|
-| **IDLE** | power-up, end of stop, accepted RESET | all off; amber lamp when ready or in MANUAL | START edge in AUTO with permissives → PRECHECK |
-| **PRECHECK** | START edge | all off, amber | checks stable 600 ms → RUNNING; STOP → IDLE; 3 s timeout → FAULT (ALM-013) |
-| **RUNNING** | precheck passed | belt run at setpoint, feeder enabled, diverters by tracking, green | STOP / batch complete + 1.5 s run-out / lane full with rule PAUSE → STOPPING |
-| **STOPPING** | stop request | feeder off, speed ref 0, run held until standstill, amber | actual speed ≤ 0.01 m/s → IDLE |
-| **FAULT** | any tripping alarm, from any state | all motion off, diverters retract, red | RESET edge with every latching alarm cleared and acknowledged → IDLE |
+| 2 | STOPPED | Start-up, STOPPING, CLEARING, failed check | RESET (alarms reset, line clearance confirmed) → RESETTING |
+| 15 | RESETTING | RESET | Home position and permissives after ≥ 500 ms → IDLE; after 5 s → ALM-022, STOPPED |
+| 4 | IDLE | RESETTING | START → STARTING |
+| 3 | STARTING | START | Permissives and session hold for 600 ms → EXECUTE; otherwise ALM-022, STOPPED |
+| 6 | EXECUTE | STARTING, UNHOLDING, SUSPENDED | Target covered → COMPLETING; suspend condition → SUSPENDED (at WAIT) |
+| 5 | SUSPENDED | Upstream/downstream condition | Condition clear for 1 s → EXECUTE |
+| 10 | HOLDING | HOLD command or HOLD alarm | Cycle reaches WAIT or SETTLE → HELD |
+| 11 | HELD | HOLDING | UNHOLD (hold alarms acknowledged and cleared, permissives OK) → UNHOLDING |
+| 12 | UNHOLDING | UNHOLD | 300 ms → EXECUTE |
+| 16 | COMPLETING | Target covered | Machine empty at WAIT → COMPLETE |
+| 17 | COMPLETE | COMPLETING | RESET → RESETTING |
+| 7 | STOPPING | STOP | Cycle reaches WAIT or SETTLE → STOPPED |
+| 8 | ABORTING | ABORT alarm (from any state except ABORTING/ABORTED/STOPPED) | 300 ms → ABORTED |
+| 9 | ABORTED | ABORTING | CLEAR (abort alarms acknowledged and cleared) → CLEARING |
+| 1 | CLEARING | CLEAR | 300 ms → STOPPED |
 
-**Permissives** (all required for START): E-stop healthy, guard closed, air healthy, drive ready and not faulted, both diverters home, controller link alive, no latched fault, lanes available (rule PAUSE only).
+Numbers are the PackML state numbers used in `E_PackMLState` in [`DUT_Types.st`](../plc/codesys/DUT_Types.st).
 
-## Scan order (one 20 ms scan)
+An ABORT alarm while STOPPED cancels a running jog and blocks RESET, but does not change the state.
 
-1. Edge detection; HMI pulses consumed as one-scan events.
-2. Link supervision (heartbeat ≤ 1 s).
-3. Stall supervision (speed < 20 % of reference for 1.5 s while running → ALM-005).
-4. Product tracking: entry, classification, diverter decisions, exit confirmation, supervision.
-5. Diverter step chains (feedback timeout 600 ms → ALM-007).
-6. Alarm evaluation (level conditions + detection events).
-7. Fault trip: any tripping alarm forces FAULT.
-8. Sequence step.
-9. Output image written; lamps and buzzer derived from state and alarms.
+### Commands and preconditions
 
-## Normal cycle
+| Command | Accepted when |
+|---|---|
+| START | IDLE, PRODUCTION mode, user logged in, batch loaded, target not reached, line clearance done, permissives OK, no ABORT alarm, no unreset HOLD alarm, tank not low-low |
+| STOP | IDLE, RESETTING, STARTING, EXECUTE, HOLDING, HELD, UNHOLDING, SUSPENDED, COMPLETING, COMPLETE. Allowed without a session. |
+| HOLD | EXECUTE or UNHOLDING (→ HOLDING); SUSPENDED (→ HELD) |
+| UNHOLD | HELD, hold alarms inactive and acknowledged, permissives OK. Resets the consecutive-reject count of held nozzles; a correction at its limit is set back to 1.000. |
+| RESET | STOPPED or COMPLETE, no line clearance pending, every latched alarm inactive and acknowledged |
+| CLEAR | ABORTED, abort alarms inactive and acknowledged |
+| CONFIRM_LINE_CLEARANCE | STOPPED or ABORTED, no bottle sensed at the infeed, every load cell below 5 g. Tracked bottles are written off as *cleared*. |
+| SET_MODE | STOPPED or IDLE |
+| SET_PARAM | Inside the validated range; `weightControl` and `batchTarget` only in STOPPED, IDLE or COMPLETE. Otherwise ALM-020. |
+| JOG_* / TEST_REJECT | MAINTENANCE mode, STOPPED or IDLE, permissives OK, no ABORT alarm, no other jog running. JOG_INDEX also needs an empty machine. |
 
-1. Operator presses START (or F2). The edge is accepted only in IDLE + AUTO + permissives.
-2. PRECHECK confirms the drive, air, diverters, guard and E-stop are stable for 600 ms.
-3. RUNNING: the feeder releases a product every `feedIntervalMs` when the infeed is clear.
-4. Entry photoeye edge creates a tracking slot. Position = entry position + encoder delta.
-5. The classifier edge inside ±0.25 m of the classifier assigns class A, B, UNKNOWN or AMBIGUOUS.
-6. When the product centre reaches the diverter position minus a 0.07 m lead:
-   - lane full → reroute to reject
-   - diverter ready → fire and hold 320 ms
-   - otherwise → missed divert, send to reject
-7. The lane or reject exit photoeye confirms delivery. Only then is the product counted. Edges within 150 ms of the last accepted one are ignored.
-8. STOP or batch completion → STOPPING → IDLE.
+Role permissions are checked before the controller sees the command (see [05-HMI-SCREENS.md](05-HMI-SCREENS.md) §3).
 
-## Fault, maintenance and recovery cases
+## 3. Machine cycle
 
-| Case | Detection | Response | Recovery |
-|---|---|---|---|
-| E-stop / guard lost | level, ALM-001/002 | FAULT, drive loses ready (STO modelled) | restore, ACK, RESET, fresh START |
-| Drive fault | `DI_DriveFault`, ALM-003 | FAULT, belt coasts | clear drive fault, ACK, RESET |
-| Low air | ALM-004 | FAULT, diverters inhibited | restore air, ACK, RESET |
-| Jam | stall TON or travel watchdog, ALM-005 | FAULT, tracking purged on reset | clear jam (Clear line at standstill), ACK, RESET |
-| Entry PE stuck | 2.5 s dwell with belt moving, ALM-006 | FAULT, tracking purged | fix sensor, ACK, RESET |
-| Diverter feedback | 600 ms stroke timeout, ALM-007 | FAULT, tracking purged | cylinder home, ACK, RESET |
-| Lane full | level switch, ALM-008 | reroute to reject or PAUSE (rule) | empty bin; PAUSE needs a fresh START |
-| Link stale | 1 s heartbeat, ALM-009 | FAULT, plant receives safe outputs | link back, ACK, RESET |
-| Ambiguous class | both bits, ALM-010 | product to reject | none (warning) |
-| Missed exit | lane exit > 3.5 s or past reject window, ALM-011 | FAULT, tracking purged | investigate, ACK, RESET |
-| Invalid setting | out-of-range value, ALM-012 | rejected, old value kept | correct the value |
-| Precheck fail | 3 s timeout, ALM-013 | FAULT | fix cause, ACK, RESET |
-| Untracked exit | exit edge with no slot, ALM-014 | not counted | none (warning) |
+One cycle advances four bottles by one station group. It runs as a four-step chain:
 
-RESET never starts the machine. A START button held through the reset is ignored until it is released and pressed again (FAT-15).
+```
+WAIT ──► INDEX ──► SETTLE ──► WORK ──► WAIT
+```
 
-## Manual mode
+| Step | Action | Supervision |
+|---|---|---|
+| WAIT | Wait until index in position, nozzle beam up, capping head up, reject pushers home, no pump busy, and the minimum cycle time (60 000 / cycle-rate limit ms) has passed. Check suspend conditions. Hand good bottles at discharge to the outfeed check. | — |
+| INDEX | `DO_IndexStart`; `DO_InfeedEnable` if more bottles are wanted. Shift the register by one group; create a record for each bottle sensed at the infeed. | ALM-004 after 1500 ms |
+| SETTLE | 200 ms for the load cells to settle. | — |
+| WORK | Read tare-in, tare-out and vision once. Run fill, cap and reject in parallel; return to WAIT when all three are done. | per station |
 
-Manual mode is available in IDLE only, with no motion in progress.
-- **Diverter jog:** extends for 600 ms. Requires E-stop, guard and air healthy, and the diverter home.
-- **Conveyor jog:** runs at 0.12 m/s for 2 s at most per request.
-- **In AUTO:** jog commands are rejected (FAT-17).
+### Stations in WORK
+
+| Station | Sub-steps | Timeout |
+|---|---|---|
+| Tare-in | Weigh; outside the recipe tare window → reject reason TARE, bottle will not be filled | — |
+| Fill | DIVE (`DO_NozzleDive`) → DOSE (`DO_PumpDose_n` for bottles that are present and not rejected; volume `AO_PumpVolume_n` = recipe × trim × nozzle correction) → UP | Beam: ALM-006 after 800 ms. Dose: ALM-021 after computed dose time + 500 ms |
+| Cap | DOWN (`DO_CapperDown`) → SPIN (`DO_CapperSpin`, 420 ms, torque read) → UP. Torque outside recipe limits → reject reason CAP_TORQUE | ALM-007 after 800 ms |
+| Tare-out | Net = gross − tare − cap mass. Outside tolerance → UNDERFILL or OVERFILL. Feeds weight control (§4). | — |
+| Vision | `DI_VisCapOK_n` false → reject reason CAP_VISION | — |
+| Discharge | Rejected bottles: `DO_RejectPush_n`, then wait for a `DI_RejectConfirm` pulse per bottle | ALM-008 after 800 ms |
+
+Good bottles leave the discharge on the next index and must each produce a `DI_OutfeedCount` pulse within 1500 ms; otherwise ALM-009. An outfeed pulse with no good bottle expected also raises ALM-009.
+
+Only the first reject reason is kept per bottle.
+
+## 4. Weight control
+
+Per nozzle, from the tare-out net weight, when `weightControl = 1`:
+
+- **Coarse** (bottle out of tolerance): correct at once with gain 1.0.
+- **Fine** (in tolerance): average three samples; correct with gain 0.5 if the mean error exceeds the 0.3 % deadband.
+- New correction = old / (1 + gain × error), clamped to 1 ± 6 %. Reaching the clamp raises ALM-011 (HOLD).
+- Each correction increments the nozzle's *generation*. A bottle filled under an older generation is weighed but does not drive another correction, so a correction is never applied twice for the same error.
+- Bottles already rejected for tare or cap do not update nozzle statistics.
+- Four consecutive weight rejects on one nozzle raise ALM-010 (HOLD), whether or not weight control is on.
+
+## 5. Batch, target and completion
+
+- The infeed releases bottles while good + good-in-machine < target (target 0 = unlimited).
+- When no more bottles are wanted, EXECUTE enters COMPLETING. The cycle keeps indexing without infeed until the machine is empty, then the line enters COMPLETE.
+- Reconciliation: loaded = good + rejected + cleared + in machine. See [06-FAT-PLAN.md](06-FAT-PLAN.md) FAT-17.
+
+## 6. Abort and line clearance
+
+On an ABORT alarm the cycle chain is dropped at once and every output goes safe. If bottles were tracked or a move was in progress, line clearance becomes pending. Recovery:
+
+1. Remove the cause and acknowledge the alarm.
+2. CLEAR → CLEARING → STOPPED.
+3. Remove every bottle; confirm line clearance (sensors must show the machine empty).
+4. RESET → RESETTING (homing) → IDLE.
+5. START.

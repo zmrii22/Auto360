@@ -1,5 +1,5 @@
 import { FlaskConical, X } from 'lucide-react';
-import { ALARMS, FAULT_KINDS, FAULT_LABELS, IO_DICTIONARY, type FaultKind, type ProductClass, type SimSnapshot } from '@autoline/contracts';
+import { ALARMS, FAULT_KINDS, FAULT_LABELS, IO_DICTIONARY, ONE_SHOT_FAULTS, type FaultKind, type SimSnapshot } from '@autoline/contracts';
 import { runtime } from '../runtime/runtime.ts';
 import { COMPONENTS, type ComponentId } from '../scene/components.ts';
 import { Bool, Btn, Field, Fields, Sev, fmtTime, fmtVal } from '../ui/kit.tsx';
@@ -24,7 +24,7 @@ export function ComponentDrawer({ id, s, testMode, onClose }: { id: ComponentId;
       <div className="drawer-body">
         <div className="rating-plate">
           <div className="maker">
-            <span>AutoLine 360 · Sim cell</span>
+            <span>AutoLine 360 · OLF-4</span>
             <span>{c.designation.split(' · ')[0]}</span>
           </div>
           <h3>{c.name}</h3>
@@ -103,20 +103,23 @@ export function ComponentDrawer({ id, s, testMode, onClose }: { id: ComponentId;
 
 function FaultToggle({ f, s }: { f: FaultKind; s: SimSnapshot }) {
   const active = s.plant.activeFaults.includes(f);
+  const once = ONE_SHOT_FAULTS.has(f);
   return (
     <Btn
       size="sm"
       variant={active ? 'estop' : ''}
-      label={`${active ? 'Clear' : 'Inject'} ${FAULT_LABELS[f].label}`}
+      label={`${active ? (once ? 'Armed: cancel' : 'Clear') : once ? 'Arm' : 'Inject'} ${FAULT_LABELS[f].label}`}
       onClick={() => runtime.send(active ? { type: 'CLEAR_FAULT', fault: f } : { type: 'INJECT_FAULT', fault: f })}
       testId={`fault-${f}`}
     />
   );
 }
 
-/** Dedicated test panel: hidden by default in operator view (spec §10). */
+const GROUPS = ['Safety', 'Machine', 'Product', 'Upstream / downstream'] as const;
+
+/** Dedicated test panel: hidden by default in operator view. */
 export function FaultPanel({ s, onClose }: { s: SimSnapshot; onClose: () => void }) {
-  const feed = (cls?: ProductClass) => runtime.send(cls ? { type: 'FEED_ONE_PRODUCT', productClass: cls } : { type: 'FEED_ONE_PRODUCT' });
+  const stopped = ['STOPPED', 'ABORTED', 'IDLE', 'COMPLETE', 'HELD'].includes(s.state);
   return (
     <aside className="drawer test-panel" aria-label="Fault injection and test panel" data-testid="fault-panel">
       <div className="drawer-head" style={{ background: '#5a3a0c' }}>
@@ -128,46 +131,46 @@ export function FaultPanel({ s, onClose }: { s: SimSnapshot; onClose: () => void
       </div>
       <div className="drawer-body">
         <p className="note warn" style={{ marginTop: 0 }}>
-          Injected faults act on the virtual plant. The controller only sees them through its inputs, as it would on a real machine.
+          Injected faults act on the virtual plant. The controller only sees them through its inputs, as it would on a real machine. One-shot faults act on the next bottle and clear themselves.
         </p>
-        <table className="grid">
-          <thead>
-            <tr>
-              <th>Fault</th>
-              <th>Expect</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {FAULT_KINDS.map((f) => {
-              const active = s.plant.activeFaults.includes(f);
-              return (
-                <tr key={f}>
-                  <td>
-                    <b>{FAULT_LABELS[f].label}</b>
-                    {active ? <span style={{ color: 'var(--fault)', fontWeight: 700, marginLeft: 6, fontSize: 11 }}>ACTIVE</span> : null}
-                    <div style={{ fontSize: 11.5, color: 'var(--label)' }}>{FAULT_LABELS[f].detail}</div>
-                  </td>
-                  <td className="mono">{FAULT_LABELS[f].expectAlarm}</td>
-                  <td style={{ textAlign: 'right' }}>
-                    <FaultToggle f={f} s={s} />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        {GROUPS.map((g) => (
+          <table className="grid" key={g} style={{ marginBottom: 10 }}>
+            <thead>
+              <tr>
+                <th>{g}</th>
+                <th>Expect</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {FAULT_KINDS.filter((f) => FAULT_LABELS[f].group === g).map((f) => {
+                const active = s.plant.activeFaults.includes(f);
+                return (
+                  <tr key={f}>
+                    <td>
+                      <b>{FAULT_LABELS[f].label}</b>
+                      {active ? <span style={{ color: 'var(--fault)', fontWeight: 700, marginLeft: 6, fontSize: 11 }}>{ONE_SHOT_FAULTS.has(f) ? 'ARMED' : 'ACTIVE'}</span> : null}
+                      <div style={{ fontSize: 11.5, color: 'var(--label)' }}>{FAULT_LABELS[f].detail}</div>
+                    </td>
+                    <td style={{ fontSize: 12 }}>{FAULT_LABELS[f].expect}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      <FaultToggle f={f} s={s} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ))}
 
         <h3 style={{ fontFamily: 'var(--font-label)', fontSize: 12, letterSpacing: '.08em', textTransform: 'uppercase', margin: '16px 0 6px' }}>Plant actions</h3>
         <div className="btn-row">
-          <Btn size="sm" label="Feed random" onClick={() => feed()} testId="feed-random" />
-          <Btn size="sm" label="Feed A" onClick={() => feed('A')} testId="feed-a" />
-          <Btn size="sm" label="Feed B" onClick={() => feed('B')} />
-          <Btn size="sm" label="Feed unknown" onClick={() => feed('UNKNOWN')} />
-          <Btn size="sm" label="Clear line" onClick={() => runtime.send({ type: 'CLEAR_LINE' })} disabledReason={s.plant.beltSpeed > 0.01 ? 'belt moving' : null} />
-          <Btn size="sm" label="Empty bin A" onClick={() => runtime.send({ type: 'EMPTY_BIN', lane: 'A' })} />
-          <Btn size="sm" label="Empty bin B" onClick={() => runtime.send({ type: 'EMPTY_BIN', lane: 'B' })} />
-          <Btn size="sm" label="Empty reject" onClick={() => runtime.send({ type: 'EMPTY_BIN', lane: 'REJECT' })} />
+          <Btn
+            size="sm"
+            label={`Remove bottles (${s.plant.bottlesInMachine})`}
+            onClick={() => runtime.send({ type: 'REMOVE_BOTTLES' })}
+            disabledReason={!stopped ? 'machine must be stopped, held or aborted' : s.plant.bottlesInMachine === 0 ? 'machine already empty' : null}
+          />
           <Btn size="sm" label="Hold START PB 5 s" onClick={() => runtime.send({ type: 'HOLD_PUSHBUTTON', button: 'START', durationMs: 5000 })} />
         </div>
       </div>

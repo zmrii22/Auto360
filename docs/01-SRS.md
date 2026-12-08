@@ -1,82 +1,74 @@
-# 01 · Software Requirements Specification
+# 01 · User requirement specification (URS)
 
-**Product:** AutoLine 360, a simulated conveyor sorting cell with a virtual controller and an operator HMI.
-**Scope:** Mode A (browser simulation). Mode B (real PLC integration) is out of scope and not built.
-**Status of real-PLC validation:** `PLC_RUNTIME_VALIDATION=NOT_VERIFIED`.
+| Field | Value |
+|---|---|
+| Machine | OLF-4 oral liquid filling and capping line (simulated) |
+| Project | AutoLine 360 |
+| Revision | 0.2.0 |
+| Scope | Virtual controller, plant model, HMI, GMP data layer, virtual FAT, uncompiled IEC 61131-3 ST package |
+| Status | Simulation only. `PLC_RUNTIME_VALIDATION=NOT_VERIFIED`. Not a validated computerised system. |
 
-## 1. Purpose and boundary
+## 1. Process description
 
-AutoLine 360 shows the controls-engineering work behind a small sorting cell:
-- a deterministic scan-based controller
-- product tracking
-- alarm handling
-- a high-performance HMI
-- a virtual FAT
+OLF-4 is a linear, intermittent-motion line with four heads. Every index advances a group of four bottles one station along the pitch conveyor:
 
-The machine, its sensors and its actuators are **simulated**. The software controls no equipment, scans no network and exposes no control endpoint.
+| Group | Station | What happens |
+|---|---|---|
+| 0 | Infeed | Four empty bottles are released into the machine; presence is sensed per slot |
+| 1 | Tare-in | Each empty bottle is weighed; out-of-window bottles are marked for reject and are not filled |
+| 2 | Fill | The nozzle beam dives; four servo piston pumps dose the recipe volume, corrected per nozzle |
+| 3 | Cap | The capping head lowers and the spindles tighten; final torque is recorded |
+| 4 | Tare-out | Each filled, capped bottle is weighed; net fill = gross − tare − cap mass |
+| 5 | Vision | The camera checks that each cap is present and straight |
+| 6 | Discharge | Rejected bottles are pushed to the reject chute and confirmed; good bottles go to the outfeed and are counted |
 
-```
- feeder ─► [PE entry] ─► [PE classify + class A/B bits] ─► Diverter A ─► Diverter B ─► [PE reject] ─► reject bin
-                                                              │              │
-                                                           lane A          lane B
-                                                         [PE exit A]     [PE exit B]
-                                                            bin A           bin B
- VFD-driven belt (encoder 1000 pulses/m) · pneumatic pushers with home/extended feedback · guard + E-stop status feedback
-```
+Three approved recipes are master data and cannot be edited from the HMI:
 
-## 2. Functional requirements and how each is verified
+| Recipe | Product | Fill | Density | Tolerance | Ideal rate |
+|---|---|---|---|---|---|
+| R-100 | Paracetamol oral suspension 120 mg/5 mL | 60 mL | 1.10 g/mL | ±1.5 % | 160 bpm |
+| R-200 | Cough syrup | 100 mL | 1.25 g/mL | ±1.5 % | 120 bpm |
+| R-300 | Oral rehydration solution | 200 mL | 1.02 g/mL | ±1.0 % | 80 bpm |
 
-Verification: **U** = Vitest unit test, **F** = virtual FAT scenario (`packages/simulation/src/fat.ts`), **E** = Playwright E2E in a real browser, **R** = review or inspection.
+## 2. Requirements
 
-| ID | Pri | Requirement (abridged) | Implemented in | Verified by |
-|---|---|---|---|---|
-| FR-001 | Must | AUTO/MANUAL switch only when permitted (IDLE, no motion) | `controller.ts` `applyCommand` | U, F-17 |
-| FR-002 | Must | START edge-triggered, only from IDLE with permissives | `sequence()`, `RTrig` | U, F-01, F-14, E |
-| FR-003 | Must | STOP ends feeding, controlled stop to IDLE | `sequence()` STOPPING | U, F-02, E |
-| FR-004 | Must | Fault de-energises motion and latches | trip in `scan()`, `writeOutputs()` | U, F-07, F-08, F-10, E |
-| FR-005 | Must | Reset only after cause cleared and acknowledged, never starts | `resetBlockers()`, `rStart.reset(true)` | U, F-10, F-15, E |
-| FR-006 | Must | One tracking slot per entry rising edge | `ProductTracker` | U, F-06 |
-| FR-007 | Must | Class A/B/Unknown sets destination | `ProductTracker.assign` | U, F-03, F-04, F-05 |
-| FR-008 | Must | Encoder position decides diverter firing | `ProductTracker` step 4 | U, F-03, F-04 |
-| FR-009 | Must | Good count only on exit-sensor confirmation | `confirmLane`, `ExitDebounce` | U, F-03, F-04, F-06 |
-| FR-010 | Must | Invalid class goes to REJECT and is counted | tracker + reject window | U, F-05 |
-| FR-011 | Must | Every I/O point exposed by consistent names | `IO_DICTIONARY`, I/O page, 3D drawer | U (contracts), E |
-| FR-012 | Must | Overview, Auto, Manual, I/O, Alarms, Production (trends), FAT tabs | `apps/web/src/pages/*` | E (all 9 screens) |
-| FR-013 | Must | Alarms carry timestamp, source, cause, reset condition, history | `ALARMS`, Alarms page | U, R |
-| FR-014 | Must | Drive fault, jam, stuck PE, low air, full lane, comm timeout injectable | `Plant.inject`, test panel | F-07…F-13, E |
-| FR-015 | Must | HMI and 3D from one controller snapshot | `SimRuntime.latest()` / UI store | R (single `Simulation` instance) |
-| FR-016 | Must | Save trace and replay with same seed | `exportTrace`, `Simulation.replay` | U, F-16 |
-| FR-017 | Must | Nothing actuates real equipment | no I/O drivers, no network code | R |
-| FR-018 | Must | ST ↔ TS cross-reference documented | `plc/README.md`, Architecture page | R |
-| FR-019 | Must | FAT runner records scenario, expected, actual, pass/fail | `FatRunner.tsx`, `fat-report.ts` | F, E |
-| FR-020 | Must | Static deploy, no credentials | Vite static build, Pages workflow | build |
-| FR-021 | Should | VFD accel/decel ramps | `Plant` drive model (0.6 / 0.9 m/s²) | U |
-| FR-022 | Should | Target, feed interval, speed range configurable | `setParam`, Configuration page | U, F-18 |
-| FR-023 | Should | Manual jog time-bounded and permissive-gated | `JOG_*` commands, `manualDenied()` | U, F-17 |
-| FR-024 | Should | Keyboard, non-colour alarm cues, reduced motion | shapes + text on every status, F2–F5, prefs | R, E |
-| FR-025 | Could | Modbus gateway to a real SoftPLC | **not built**; example map only | — |
-| FR-026 | Could | TS vs compiled-ST trace comparison | **not built** (no PLC runtime available) | BLOCKED |
-| FR-027 | Could | Servo demonstrator | **not built** | — |
+Each requirement is verified by at least one virtual FAT scenario (see [06-FAT-PLAN.md](06-FAT-PLAN.md)).
+
+| ID | Requirement | Verified by |
+|---|---|---|
+| URS-01 | The line follows the PackML state model (15 states). RESET never starts the machine; START is edge-triggered. HOLD finishes the current cycle and UNHOLD resumes it. | FAT-01, FAT-22 |
+| URS-02 | With all permissives healthy the line reaches EXECUTE and runs at the set cycle-rate limit (default 40 cycles/min = 160 bottles/min). | FAT-03 |
+| URS-03 | Net fill weight of every bottle is checked against the recipe tolerance. Over a 200-bottle batch the good bottles are all inside tolerance. | FAT-04 |
+| URS-04 | No bottle, no fill: an empty slot is never dosed and never counted. | FAT-05 |
+| URS-05 | Empty bottles outside the recipe tare window are rejected at tare-in and are not filled. | FAT-06 |
+| URS-06 | Closed-loop weight control corrects each nozzle from the tare-out check-weigher, clamped to ±6 %. Four consecutive weight rejects on one nozzle, or a correction at its limit, hold the line. | FAT-07, FAT-23 |
+| URS-07 | Missing or slanted caps are detected by vision and the bottle is rejected. | FAT-08 |
+| URS-08 | Every rejected bottle is confirmed at the reject chute within 800 ms. A missing confirmation aborts the line, because a reject may have reached the outfeed. | FAT-08, FAT-09 |
+| URS-09 | Upstream and downstream conditions (infeed starved, outfeed full, cap chute empty, tank low-low) suspend the line at a cycle boundary; it resumes on its own 1 s after the condition clears. Tank low is a warning only. | FAT-10 to FAT-13 |
+| URS-10 | Loss of E-stop or guard-door status feedback aborts the line at once and drives all outputs to their safe state. Recovery needs CLEAR, line clearance, RESET and START. | FAT-14, FAT-15 |
+| URS-11 | Every motion (index, nozzle beam, capping head, pumps) is supervised by a timeout; a timeout aborts the line. | FAT-16 |
+| URS-12 | Commands need a logged-in user whose role permits them. STOP always works, with or without a session. Three failed logins lock the account; an administrator unlocks it. | FAT-02, FAT-18 |
+| URS-13 | Every command, login, setpoint change, alarm and signature is written to a hash-chained audit trail with user, time, old and new value and reason. Any edit to a past entry is detected. | FAT-18, FAT-19 |
+| URS-14 | Production runs only inside a batch (number, recipe, target). The infeed stops when the target is covered and the line goes to COMPLETE when the machine is empty. | FAT-02, FAT-17 |
+| URS-15 | The batch reconciles: loaded = good + rejected + cleared + in machine. An unbalanced batch cannot be released. | FAT-17 |
+| URS-16 | The batch record is signed PERFORMED (operator or supervisor) and RELEASED (supervisor, a different person, balanced reconciliation). Each signature needs re-entry of the password and is bound to a hash of the record. | FAT-20 |
+| URS-17 | A run with the same seed and command list gives an identical trace hash. | FAT-21 |
+| URS-18 | In MAINTENANCE mode, with the machine stopped and empty, a supervisor can jog the index, nozzle beam and capping head and test each reject pusher. Production commands are blocked in MAINTENANCE. | FAT-24 |
 
 ## 3. Non-functional requirements
 
-| ID | Target | How it is met |
-|---|---|---|
-| NFR-001 | Same seed + commands give identical logical output | mulberry32 RNG, fixed tick, FNV-1a hash over STATE/ALARM/COUNT/TRACK events; F-16 |
-| NFR-002 | Fixed 20–50 ms tick, independent of frame rate | 20 ms tick, frame accumulator; time scale changes ticks per frame, not tick length |
-| NFR-003 | 45–60 FPS | Instanced product pool (48), shared materials, DPR capped at 1.75. Not formally profiled |
-| NFR-004 | Commands visible within one snapshot cycle | UI store republished on every command and every 80 ms |
-| NFR-005 | Never claim a real machine kept running | Reload starts a fresh simulation; header always says SIMULATED |
-| NFR-006 | No hardware path; SIMULATED watermark | No drivers; permanent header badge |
-| NFR-007 | No admin, Docker, drivers or services | Node user install + npm only |
-| NFR-008 | Unit tests for transitions, tracking, alarms, counts, replay | 94 Vitest tests |
-| NFR-009 | Each alarm has action and preconditions | `ALARMS` catalogue fields `operatorAction`, `resetCondition`, `recoverySteps` |
-| NFR-010 | Logic independent of renderer and HMI | `packages/*` have no React or Three imports |
-| NFR-011 | Bridge loopback-only and disabled | No bridge built; Vite servers bind 127.0.0.1 |
-| NFR-012 | Build, lint, typecheck, tests in CI | `.github/workflows/ci.yml` |
+| ID | Requirement |
+|---|---|
+| NFR-01 | Determinism: the controller uses no wall clock and no `Math.random`. Time comes from the caller; plant randomness comes from a seeded RNG. |
+| NFR-02 | Fixed tick of 20 ms. The scan order is fixed (see [03-SEQUENCE.md](03-SEQUENCE.md)). |
+| NFR-03 | Every state is readable without colour (shape and text). Keyboard operation for all commands; reduced-motion respected. |
+| NFR-04 | Runs on a restricted Windows laptop: Node and a browser only, no admin rights, no Docker, WSL or services. |
+| NFR-05 | Reload starts a fresh simulation in STOPPED with nobody logged in. Only traces, exports and display preferences persist. |
+| NFR-06 | No network traffic beyond static assets. No endpoint can command equipment. |
 
-## 4. Assumptions and limits
+## 4. Out of scope
 
-- Geometry, timings and sensor behaviour are plausible values for a demonstration cell, not measurements of a real machine.
-- The E-stop and guard signals model *status feedback* from a separate safety system. Nothing here is safety-rated.
-- Mode B, the optional bridge and the servo demonstrator are not implemented.
+- Safety functions. E-stop and guard are status feedback inputs; the real safety system is separate and hard-wired.
+- Electrical design: no terminals, voltages or wiring.
+- A real communications bridge (an example Modbus map exists, disabled by default).
+- Validation under 21 CFR Part 11 or EU GMP Annex 11. The GMP layer demonstrates the intent of these rules; it is not a validated system and the demo accounts are not security.

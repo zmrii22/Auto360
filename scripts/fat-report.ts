@@ -1,7 +1,7 @@
 /**
- * Runs all 18 virtual FAT scenarios headlessly and writes the evidence:
- *   docs/evidence/fat/autoline360_fat_results.csv
- *   docs/evidence/fat/autoline360_fat_report.json
+ * Runs every virtual FAT scenario headlessly and writes the evidence:
+ *   docs/evidence/fat/olf4_fat_results.csv
+ *   docs/evidence/fat/olf4_fat_report.json
  *
  * Results are whatever the assertions produced. Nothing is marked PASS
  * unless every recorded assertion passed. Scope: VIRTUAL_SIMULATION_ONLY.
@@ -26,9 +26,9 @@ const results = FAT_SCENARIOS.map((s) => {
   return r;
 });
 
-const build = `autoline360@${process.env.npm_package_version ?? '0.1.0'} ${process.env.GITHUB_SHA?.slice(0, 7) ?? 'local'}`;
-writeFileSync(join(out, 'autoline360_fat_results.csv'), fatResultsToCsv(results, stamp));
-writeFileSync(join(out, 'autoline360_fat_report.json'), JSON.stringify(fatReportJson(results, stamp, build), null, 1));
+const build = `autoline360-olf4@${process.env.npm_package_version ?? '0.1.0'} ${process.env.GITHUB_SHA?.slice(0, 7) ?? 'local'}`;
+writeFileSync(join(out, 'olf4_fat_results.csv'), fatResultsToCsv(results, stamp));
+writeFileSync(join(out, 'olf4_fat_report.json'), JSON.stringify(fatReportJson(results, stamp, build), null, 1));
 
 const pass = results.filter((r) => r.status === 'PASS').length;
 console.log(`\n${pass}/${results.length} PASS · scope VIRTUAL_SIMULATION_ONLY · PLC_RUNTIME_VALIDATION=NOT_VERIFIED`);

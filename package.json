@@ -2,7 +2,7 @@
   "name": "autoline-360",
   "version": "0.1.0",
   "private": true,
-  "description": "AutoLine 360 — browser-based industrial conveyor sorting simulator, virtual controller and operator HMI. SIMULATION ONLY: not connected to industrial hardware.",
+  "description": "AutoLine 360 — browser-based simulation of the OLF-4 oral liquid filling and capping line: virtual PackML controller, operator HMI, GMP batch record and audit trail, virtual FAT. SIMULATION ONLY: not connected to industrial hardware.",
   "type": "module",
   "workspaces": [
     "packages/*",

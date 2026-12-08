@@ -5,14 +5,13 @@ export interface Prefs {
   reducedMotion: boolean;
   testMode: boolean;
   showLabels: boolean;
-  showBeams: boolean;
+  showGuards: boolean;
   showTracking: boolean;
   showIoOverlay: boolean;
-  showBounds: boolean;
   dockOpen: boolean;
 }
 
-const KEY = 'autoline360.prefs.v1';
+const KEY = 'autoline360.olf4.prefs.v1';
 
 function initial(): Prefs {
   const sysReduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -20,10 +19,9 @@ function initial(): Prefs {
     reducedMotion: sysReduced,
     testMode: false,
     showLabels: true,
-    showBeams: true,
+    showGuards: true,
     showTracking: false,
     showIoOverlay: false,
-    showBounds: false,
     dockOpen: true,
   };
   try {

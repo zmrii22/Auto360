@@ -1,0 +1,1366 @@
+{
+ "report": "AutoLine 360 OLF-4: Virtual FAT report",
+ "scope": "VIRTUAL SIMULATION ONLY. Not a live-equipment FAT or SAT. PLC_RUNTIME_VALIDATION=NOT_VERIFIED",
+ "executedAt": "2026-12-08T13:28:01.666Z",
+ "build": "autoline360-olf4@0.1.0 local",
+ "summary": {
+  "total": 24,
+  "pass": 24,
+  "fail": 0,
+  "error": 0
+ },
+ "results": [
+  {
+   "id": "FAT-01",
+   "title": "Reset to IDLE",
+   "requirement": "URS-01 PackML state model",
+   "expected": "STOPPED → RESETTING → IDLE within 1 s; machine homed; amber light while resetting",
+   "actual": "6/6 assertions passed · final state IDLE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Power-up state is STOPPED",
+     "pass": true,
+     "detail": "STOPPED"
+    },
+    {
+     "label": "RESET accepted",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "RESETTING with amber light",
+     "pass": true,
+     "detail": "RESETTING"
+    },
+    {
+     "label": "IDLE within 1 s",
+     "pass": true,
+     "detail": "IDLE"
+    },
+    {
+     "label": "Machine homed (index in position, beam and capper up, pushers home)",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "No alarms",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE"
+   ],
+   "simDurationMs": 520,
+   "seed": 101,
+   "traceHash": "5394b1a1",
+   "evidenceId": "EV-FAT-01-74728cf4",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-02",
+   "title": "Start needs an operator and a batch",
+   "requirement": "URS-12 Access control · URS-14 Batch control",
+   "expected": "START denied without a session and without a batch; accepted with both; STOP works without a session",
+   "actual": "6/6 assertions passed · final state STOPPED · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "START denied with no session",
+     "pass": true,
+     "detail": "log in first"
+    },
+    {
+     "label": "Denial written to the audit trail",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "START refused with no batch",
+     "pass": true,
+     "detail": "no batch loaded"
+    },
+    {
+     "label": "START accepted with session and batch",
+     "pass": true,
+     "detail": "EXECUTE"
+    },
+    {
+     "label": "STOP accepted without a session",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Machine reaches STOPPED",
+     "pass": true,
+     "detail": "STOPPED"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "STOPPING",
+    "STOPPED"
+   ],
+   "simDurationMs": 4600,
+   "seed": 202,
+   "traceHash": "9f7d00bc",
+   "evidenceId": "EV-FAT-02-94555b0a",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-03",
+   "title": "Healthy start and rated output",
+   "requirement": "URS-02 Throughput",
+   "expected": "STARTING 600 ms then EXECUTE; 160 bottles/min ±5 % at steady state; green light; no alarms",
+   "actual": "6/6 assertions passed · final state EXECUTE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "STARTING first",
+     "pass": true,
+     "detail": "STARTING"
+    },
+    {
+     "label": "EXECUTE after the start checks",
+     "pass": true,
+     "detail": "EXECUTE"
+    },
+    {
+     "label": "Output 152…168 bottles/min",
+     "pass": true,
+     "detail": "158.0 bpm"
+    },
+    {
+     "label": "Green light on, red off",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "No alarms",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "No rejects",
+     "pass": true,
+     "detail": "0"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE"
+   ],
+   "simDurationMs": 46140,
+   "seed": 303,
+   "traceHash": "69f367d0",
+   "evidenceId": "EV-FAT-03-90390bff",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-04",
+   "title": "Fill accuracy over 200 bottles",
+   "requirement": "URS-03 Fill accuracy",
+   "expected": "Every net weight within tolerance; each nozzle mean within ±0.5 %; Cpk ≥ 1.33 per nozzle",
+   "actual": "11/11 assertions passed · final state COMPLETE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Batch completes",
+     "pass": true,
+     "detail": "COMPLETE"
+    },
+    {
+     "label": "Zero weight rejects",
+     "pass": true,
+     "detail": "{\"TARE\":0,\"UNDERFILL\":0,\"OVERFILL\":0,\"CAP_TORQUE\":0,\"CAP_VISION\":0}"
+    },
+    {
+     "label": "Nozzle 1: mean within ±0.5 %",
+     "pass": true,
+     "detail": "65.99 g (-0.01 %)"
+    },
+    {
+     "label": "Nozzle 1: Cpk ≥ 1.33",
+     "pass": true,
+     "detail": "Cpk 1.47, SD 0.223 g, n 51"
+    },
+    {
+     "label": "Nozzle 2: mean within ±0.5 %",
+     "pass": true,
+     "detail": "66.04 g (0.06 %)"
+    },
+    {
+     "label": "Nozzle 2: Cpk ≥ 1.33",
+     "pass": true,
+     "detail": "Cpk 1.61, SD 0.197 g, n 51"
+    },
+    {
+     "label": "Nozzle 3: mean within ±0.5 %",
+     "pass": true,
+     "detail": "66.02 g (0.03 %)"
+    },
+    {
+     "label": "Nozzle 3: Cpk ≥ 1.33",
+     "pass": true,
+     "detail": "Cpk 1.57, SD 0.206 g, n 49"
+    },
+    {
+     "label": "Nozzle 4: mean within ±0.5 %",
+     "pass": true,
+     "detail": "65.96 g (-0.07 %)"
+    },
+    {
+     "label": "Nozzle 4: Cpk ≥ 1.33",
+     "pass": true,
+     "detail": "Cpk 1.70, SD 0.186 g, n 50"
+    },
+    {
+     "label": "At least 200 good",
+     "pass": true,
+     "detail": "201"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "COMPLETING",
+    "COMPLETE"
+   ],
+   "simDurationMs": 87640,
+   "seed": 404,
+   "traceHash": "317006b0",
+   "evidenceId": "EV-FAT-04-443a12a3",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-05",
+   "title": "No bottle, no fill",
+   "requirement": "URS-04 No-bottle-no-fill",
+   "expected": "A pump is never commanded for an empty slot; no product spilled",
+   "actual": "5/5 assertions passed · final state COMPLETE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Batch completes",
+     "pass": true,
+     "detail": "COMPLETE"
+    },
+    {
+     "label": "Pumps were commanded",
+     "pass": true,
+     "detail": "760 dose-scans"
+    },
+    {
+     "label": "Never dosed into an empty slot",
+     "pass": true,
+     "detail": "0 violations"
+    },
+    {
+     "label": "Empty slots skipped (start-up and run-out)",
+     "pass": true,
+     "detail": "28 skipped"
+    },
+    {
+     "label": "Zero spill",
+     "pass": true,
+     "detail": "0.00 mL"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "COMPLETING",
+    "COMPLETE"
+   ],
+   "simDurationMs": 26140,
+   "seed": 505,
+   "traceHash": "5aa2ba7e",
+   "evidenceId": "EV-FAT-05-5548fe53",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-06",
+   "title": "Light bottle rejected at tare-in and not filled",
+   "requirement": "URS-05 Tare check",
+   "expected": "Rejected TARE, never dosed, confirmed in the reject chute; weight statistics unaffected",
+   "actual": "6/6 assertions passed · final state EXECUTE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Tare-rejected bottle passed the filler undosed",
+     "pass": true,
+     "detail": "{\"filled\":false,\"doseMl\":null}"
+    },
+    {
+     "label": "One TARE reject confirmed",
+     "pass": true,
+     "detail": "{\"TARE\":1,\"UNDERFILL\":0,\"OVERFILL\":0,\"CAP_TORQUE\":0,\"CAP_VISION\":0}"
+    },
+    {
+     "label": "Tare reject event names the bottle",
+     "pass": true,
+     "detail": "Bottle 16 (head 1) tare 14.59 g outside 16.5…19.5 g"
+    },
+    {
+     "label": "No other rejects",
+     "pass": true,
+     "detail": "1"
+    },
+    {
+     "label": "Zero spill (pump not commanded for it)",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Still in EXECUTE",
+     "pass": true,
+     "detail": "EXECUTE"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE"
+   ],
+   "simDurationMs": 17180,
+   "seed": 606,
+   "traceHash": "e8635809",
+   "evidenceId": "EV-FAT-06-20fa998f",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-07",
+   "title": "Nozzle drift corrected by weight control",
+   "requirement": "URS-06 Closed-loop fill-weight control",
+   "expected": "At most 3 underfill rejects; nozzle 3 correction settles near +4 %; no hold; later fills in tolerance",
+   "actual": "5/5 assertions passed · final state EXECUTE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "1 to 3 underfill rejects",
+     "pass": true,
+     "detail": "2"
+    },
+    {
+     "label": "Nozzle 3 correction 1.035…1.050",
+     "pass": true,
+     "detail": "1.0404"
+    },
+    {
+     "label": "No ALM-010 / ALM-011 hold",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Last 10 nozzle-3 fills in tolerance",
+     "pass": true,
+     "detail": "125.09 125.13 124.88 125.02 124.97 125.08 124.93 124.71 124.88 125"
+    },
+    {
+     "label": "Still in EXECUTE",
+     "pass": true,
+     "detail": "EXECUTE"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE"
+   ],
+   "simDurationMs": 81140,
+   "seed": 707,
+   "traceHash": "82f0d6a9",
+   "evidenceId": "EV-FAT-07-289d9de5",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-08",
+   "title": "Missing and slanted caps rejected and verified",
+   "requirement": "URS-07 Cap inspection · URS-08 Reject verification",
+   "expected": "CAP_TORQUE and CAP_VISION rejects, each confirmed by the reject chute sensor; neither reaches the outfeed",
+   "actual": "5/5 assertions passed · final state EXECUTE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "One CAP_TORQUE reject confirmed",
+     "pass": true,
+     "detail": "{\"TARE\":0,\"UNDERFILL\":0,\"OVERFILL\":0,\"CAP_TORQUE\":1,\"CAP_VISION\":1}"
+    },
+    {
+     "label": "One CAP_VISION reject confirmed",
+     "pass": true,
+     "detail": "{\"TARE\":0,\"UNDERFILL\":0,\"OVERFILL\":0,\"CAP_TORQUE\":1,\"CAP_VISION\":1}"
+    },
+    {
+     "label": "Plant: 2 bottles in the reject tray",
+     "pass": true,
+     "detail": "2"
+    },
+    {
+     "label": "Plant outfeed equals controller good count",
+     "pass": true,
+     "detail": "22 vs 22"
+    },
+    {
+     "label": "Still in EXECUTE",
+     "pass": true,
+     "detail": "EXECUTE"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE"
+   ],
+   "simDurationMs": 20180,
+   "seed": 808,
+   "traceHash": "34ecb167",
+   "evidenceId": "EV-FAT-08-5555510b",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-09",
+   "title": "Reject not verified aborts the line",
+   "requirement": "URS-08 Reject verification",
+   "expected": "ALM-008 within the 800 ms window; ABORTED; outputs safe; RESET blocked until line clearance; recovery to EXECUTE",
+   "actual": "11/11 assertions passed · final state EXECUTE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "ALM-008 raised",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "ABORTED",
+     "pass": true,
+     "detail": "ABORTED"
+    },
+    {
+     "label": "Motion outputs safe",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Red light on",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Line clearance pending",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "CLEAR accepted",
+     "pass": true,
+     "detail": "STOPPED"
+    },
+    {
+     "label": "RESET refused before line clearance",
+     "pass": true,
+     "detail": "line clearance not confirmed"
+    },
+    {
+     "label": "Line clearance confirmed",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "RESET then IDLE",
+     "pass": true,
+     "detail": "IDLE"
+    },
+    {
+     "label": "START back to EXECUTE",
+     "pass": true,
+     "detail": "EXECUTE"
+    },
+    {
+     "label": "Reconciliation balances with cleared bottles",
+     "pass": true,
+     "detail": "{\"loaded\":60,\"good\":4,\"rejected\":0,\"rejectsByReason\":{\"TARE\":0,\"UNDERFILL\":0,\"OVERFILL\":0,\"CAP_TORQUE\":0,\"CAP_VISION\":0},\"cleared\":28,\"cycles\":15,\"skippedDoses\":16,\"inMachine\":28,\"unaccounted\":0}"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "ABORTING",
+    "ABORTED",
+    "CLEARING",
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE"
+   ],
+   "simDurationMs": 25080,
+   "seed": 909,
+   "traceHash": "65ac8846",
+   "evidenceId": "EV-FAT-09-9466507a",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-10",
+   "title": "Infeed starved: suspend and resume",
+   "requirement": "URS-09 Upstream / downstream handling",
+   "expected": "SUSPENDED with ALM-014, no indexing while suspended; back to EXECUTE ~1 s after supply returns",
+   "actual": "6/6 assertions passed · final state EXECUTE · alarms [ALM-014]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "SUSPENDED",
+     "pass": true,
+     "detail": "SUSPENDED"
+    },
+    {
+     "label": "ALM-014 active",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "No index while suspended",
+     "pass": true,
+     "detail": "0 cycles"
+    },
+    {
+     "label": "Amber light",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Resumes EXECUTE automatically",
+     "pass": true,
+     "detail": "EXECUTE"
+    },
+    {
+     "label": "Resume after the 1 s confirmation delay",
+     "pass": true,
+     "detail": "1000 ms"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "SUSPENDED",
+    "EXECUTE"
+   ],
+   "simDurationMs": 29640,
+   "seed": 1010,
+   "traceHash": "d7f6d38c",
+   "evidenceId": "EV-FAT-10-61ecfda3",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-11",
+   "title": "Outfeed full: suspend",
+   "requirement": "URS-09 Upstream / downstream handling",
+   "expected": "Outfeed fills, SUSPENDED with ALM-015; resumes when cleared",
+   "actual": "4/4 assertions passed · final state EXECUTE · alarms [ALM-015]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "SUSPENDED",
+     "pass": true,
+     "detail": "SUSPENDED"
+    },
+    {
+     "label": "ALM-015 active",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Resumes EXECUTE",
+     "pass": true,
+     "detail": "EXECUTE"
+    },
+    {
+     "label": "Counts reconcile",
+     "pass": true,
+     "detail": "{\"loaded\":68,\"good\":36,\"rejected\":0,\"rejectsByReason\":{\"TARE\":0,\"UNDERFILL\":0,\"OVERFILL\":0,\"CAP_TORQUE\":0,\"CAP_VISION\":0},\"cleared\":0,\"cycles\":17,\"skippedDoses\":8,\"inMachine\":32,\"unaccounted\":0}"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "SUSPENDED",
+    "EXECUTE"
+   ],
+   "simDurationMs": 26660,
+   "seed": 1111,
+   "traceHash": "de6754f0",
+   "evidenceId": "EV-FAT-11-84e70858",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-12",
+   "title": "Cap chute empty: suspend before capping without caps",
+   "requirement": "URS-09 Upstream / downstream handling",
+   "expected": "SUSPENDED with ALM-016 before the chute runs dry; no cap-missing rejects; resumes when refilled",
+   "actual": "4/4 assertions passed · final state EXECUTE · alarms [ALM-016]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "SUSPENDED",
+     "pass": true,
+     "detail": "SUSPENDED"
+    },
+    {
+     "label": "ALM-016 active",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "No bottle capped without a cap",
+     "pass": true,
+     "detail": "{\"TARE\":0,\"UNDERFILL\":0,\"OVERFILL\":0,\"CAP_TORQUE\":0,\"CAP_VISION\":0}"
+    },
+    {
+     "label": "Resumes EXECUTE",
+     "pass": true,
+     "detail": "EXECUTE"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "SUSPENDED",
+    "EXECUTE"
+   ],
+   "simDurationMs": 21640,
+   "seed": 1212,
+   "traceHash": "05e99a68",
+   "evidenceId": "EV-FAT-12-9d1d14fb",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-13",
+   "title": "Product tank low and low-low",
+   "requirement": "URS-09 Upstream / downstream handling",
+   "expected": "ALM-012 warning without stopping; ALM-013 suspends; inlet valve refills and the line resumes",
+   "actual": "6/6 assertions passed · final state EXECUTE · alarms [ALM-013, ALM-012]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "ALM-012 low warning",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Still producing at low level",
+     "pass": true,
+     "detail": "EXECUTE"
+    },
+    {
+     "label": "Inlet valve commanded open",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "SUSPENDED at low-low",
+     "pass": true,
+     "detail": "SUSPENDED"
+    },
+    {
+     "label": "ALM-013 active",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Resumes EXECUTE after refill",
+     "pass": true,
+     "detail": "EXECUTE"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "SUSPENDED",
+    "EXECUTE"
+   ],
+   "simDurationMs": 27280,
+   "seed": 1313,
+   "traceHash": "89ff783c",
+   "evidenceId": "EV-FAT-13-c0fa9d53",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-14",
+   "title": "Guard door opened while running",
+   "requirement": "URS-10 Abort on safety status",
+   "expected": "ALM-002 and ABORTING in the same scan; outputs safe; CLEAR refused while open; full recovery",
+   "actual": "6/6 assertions passed · final state EXECUTE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "ABORTING after one scan",
+     "pass": true,
+     "detail": "ABORTING"
+    },
+    {
+     "label": "Outputs safe in the same scan",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "ABORTED after 300 ms",
+     "pass": true,
+     "detail": "ABORTED"
+    },
+    {
+     "label": "CLEAR refused while the door is open",
+     "pass": true,
+     "detail": "alarm ALM-002 still active"
+    },
+    {
+     "label": "Recovery to IDLE",
+     "pass": true,
+     "detail": "IDLE"
+    },
+    {
+     "label": "START back to EXECUTE",
+     "pass": true,
+     "detail": "EXECUTE"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "ABORTING",
+    "ABORTED",
+    "CLEARING",
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE"
+   ],
+   "simDurationMs": 10220,
+   "seed": 1414,
+   "traceHash": "eb0270f0",
+   "evidenceId": "EV-FAT-14-731d9b5c",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-15",
+   "title": "E-stop while running",
+   "requirement": "URS-10 Abort on safety status",
+   "expected": "ALM-001, ABORTED, red light and horn; no automatic restart after release",
+   "actual": "5/5 assertions passed · final state EXECUTE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "ABORTED",
+     "pass": true,
+     "detail": "ABORTED"
+    },
+    {
+     "label": "Red light and horn",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "No automatic restart after release",
+     "pass": true,
+     "detail": "ABORTED"
+    },
+    {
+     "label": "Recovery to IDLE",
+     "pass": true,
+     "detail": "IDLE"
+    },
+    {
+     "label": "Explicit START needed and works",
+     "pass": true,
+     "detail": "EXECUTE"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "ABORTING",
+    "ABORTED",
+    "CLEARING",
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE"
+   ],
+   "simDurationMs": 14120,
+   "seed": 1515,
+   "traceHash": "e4069e34",
+   "evidenceId": "EV-FAT-15-5bdddc16",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-16",
+   "title": "Index jam",
+   "requirement": "URS-11 Motion supervision",
+   "expected": "ALM-004 after the 1.5 s move timeout; ABORTED; RESETTING completes the partial move; IDLE",
+   "actual": "5/5 assertions passed · final state IDLE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "ALM-004 raised",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "ABORTED",
+     "pass": true,
+     "detail": "ABORTED"
+    },
+    {
+     "label": "Index output dropped",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Recovery to IDLE",
+     "pass": true,
+     "detail": "IDLE"
+    },
+    {
+     "label": "Index in position after homing",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "ABORTING",
+    "ABORTED",
+    "CLEARING",
+    "STOPPED",
+    "RESETTING",
+    "IDLE"
+   ],
+   "simDurationMs": 9980,
+   "seed": 1616,
+   "traceHash": "d78ed98f",
+   "evidenceId": "EV-FAT-16-c8508c60",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-17",
+   "title": "Batch completes and reconciles",
+   "requirement": "URS-14 Batch control · URS-15 Reconciliation",
+   "expected": "COMPLETING then COMPLETE; good ≥ 100; loaded = good + rejected + cleared; controller counts equal plant counts",
+   "actual": "8/8 assertions passed · final state COMPLETE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "COMPLETING reached",
+     "pass": true,
+     "detail": "COMPLETING"
+    },
+    {
+     "label": "COMPLETE reached",
+     "pass": true,
+     "detail": "COMPLETE"
+    },
+    {
+     "label": "Good 100…103",
+     "pass": true,
+     "detail": "100"
+    },
+    {
+     "label": "Reconciliation balances",
+     "pass": true,
+     "detail": "{\"loaded\":100,\"good\":100,\"rejected\":0,\"rejectsByReason\":{\"TARE\":0,\"UNDERFILL\":0,\"OVERFILL\":0,\"CAP_TORQUE\":0,\"CAP_VISION\":0},\"cleared\":0,\"cycles\":32,\"skippedDoses\":28,\"inMachine\":0,\"unaccounted\":0}"
+    },
+    {
+     "label": "Controller good = plant outfeed",
+     "pass": true,
+     "detail": "100 vs 100"
+    },
+    {
+     "label": "Controller rejects = plant reject tray",
+     "pass": true,
+     "detail": "0 vs 0"
+    },
+    {
+     "label": "Batch record COMPLETE",
+     "pass": true,
+     "detail": "COMPLETE"
+    },
+    {
+     "label": "START refused after completion",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "COMPLETING",
+    "COMPLETE"
+   ],
+   "simDurationMs": 68140,
+   "seed": 1717,
+   "traceHash": "49eb3b5c",
+   "evidenceId": "EV-FAT-17-0e37421c",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-18",
+   "title": "Setpoint changes: role, reason, range, audit",
+   "requirement": "URS-12 Access control · URS-13 Audit trail",
+   "expected": "Operator denied; short reason denied; valid change applied with old/new/reason audited; out-of-range raises ALM-020",
+   "actual": "7/7 assertions passed · final state EXECUTE · alarms [ALM-020]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Operator denied",
+     "pass": true,
+     "detail": "Operator may not SET_PARAM"
+    },
+    {
+     "label": "Short reason denied",
+     "pass": true,
+     "detail": "a reason of at least 5 characters is required"
+    },
+    {
+     "label": "Valid change accepted",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Audit holds user, old, new and reason",
+     "pass": true,
+     "detail": "{\"seq\":10,\"tMs\":1140,\"user\":\"sup1\",\"role\":\"SUPERVISOR\",\"action\":\"SETPOINT_CHANGE\",\"detail\":\"Fill volume trim (%)\",\"oldValue\":\"0\",\"newValue\":\"0.5\",\"reason\":\"Density at top of spec, QA ref 0142\",\"outcome\":\"OK\",\"batchNo\":\"T-18\",\"prevHash\":\"17ea0e4c997faef04ebfc5a540f7d5779465753a330d02a4e8bf48c16f8c69ee\",\"hash\":\"d2c3a460509085771103d192a9a38be1390af809781acc8d506f09a63396eb63\"}"
+    },
+    {
+     "label": "Out of range refused with ALM-020",
+     "pass": true,
+     "detail": "Fill volume trim must be within -2…2 %"
+    },
+    {
+     "label": "Batch target refused while running",
+     "pass": true,
+     "detail": "Batch target can only change in STOPPED or IDLE"
+    },
+    {
+     "label": "Change logged in the batch record",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE"
+   ],
+   "simDurationMs": 1140,
+   "seed": 1818,
+   "traceHash": "bb98af8b",
+   "evidenceId": "EV-FAT-18-54b15d3f",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-19",
+   "title": "Audit trail tamper detection",
+   "requirement": "URS-13 Audit trail",
+   "expected": "Chain verifies; after the edit verification fails and names entry 3",
+   "actual": "4/4 assertions passed · final state STOPPED · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Audit trail has entries",
+     "pass": true,
+     "detail": "6"
+    },
+    {
+     "label": "Chain verifies",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Hashes are SHA-256 hex",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Tamper detected at entry 3",
+     "pass": true,
+     "detail": "{\"ok\":false,\"brokenAt\":3}"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "STOPPING",
+    "STOPPED"
+   ],
+   "simDurationMs": 6160,
+   "seed": 1919,
+   "traceHash": "55d61d51",
+   "evidenceId": "EV-FAT-19-45afb93c",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-20",
+   "title": "Electronic signatures and release",
+   "requirement": "URS-16 Electronic signatures",
+   "expected": "Order enforced; password re-entry required; release only by a different supervisor; signature bound to a record hash",
+   "actual": "9/9 assertions passed · final state COMPLETE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Release refused before Performed",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Wrong password refused",
+     "pass": true,
+     "detail": "password not verified"
+    },
+    {
+     "label": "Operator signs Performed",
+     "pass": true,
+     "detail": "CLOSED"
+    },
+    {
+     "label": "Operator cannot release",
+     "pass": true,
+     "detail": "Operator cannot sign \"RELEASED\""
+    },
+    {
+     "label": "Supervisor releases",
+     "pass": true,
+     "detail": "RELEASED"
+    },
+    {
+     "label": "Two signatures bound to record hashes",
+     "pass": true,
+     "detail": "[\"PERFORMED\",\"RELEASED\"]"
+    },
+    {
+     "label": "Supervisor signs Performed on T-20B",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Same person cannot release",
+     "pass": true,
+     "detail": "the releasing signer must be a different person from the performer"
+    },
+    {
+     "label": "Administrator cannot sign",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "COMPLETING",
+    "COMPLETE",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "COMPLETING",
+    "COMPLETE"
+   ],
+   "simDurationMs": 34280,
+   "seed": 2020,
+   "traceHash": "7c792359",
+   "evidenceId": "EV-FAT-20-62308017",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-21",
+   "title": "Seeded replay reproduces the run",
+   "requirement": "URS-17 Deterministic simulation",
+   "expected": "Identical logical hash and counters; no password in the trace",
+   "actual": "4/4 assertions passed · final state ABORTED · alarms [ALM-002]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Same logical hash",
+     "pass": true,
+     "detail": "0aa66ffe vs 0aa66ffe"
+    },
+    {
+     "label": "Same counters",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Same final state",
+     "pass": true,
+     "detail": "ABORTED vs ABORTED"
+    },
+    {
+     "label": "No plaintext password in the trace",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "ABORTING",
+    "ABORTED"
+   ],
+   "simDurationMs": 35340,
+   "seed": 2121,
+   "traceHash": "0aa66ffe",
+   "evidenceId": "EV-FAT-21-7e7ae23d",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-22",
+   "title": "Hold, bottle down and unhold",
+   "requirement": "URS-01 PackML state model",
+   "expected": "HOLDING finishes the cycle then HELD; UNHOLD returns to EXECUTE; ALM-018 holds; UNHOLD refused until cleared and acknowledged",
+   "actual": "8/8 assertions passed · final state EXECUTE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "HOLD accepted",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "HELD at the cycle boundary",
+     "pass": true,
+     "detail": "HELD"
+    },
+    {
+     "label": "No index while HELD",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "UNHOLD → EXECUTE",
+     "pass": true,
+     "detail": "EXECUTE"
+    },
+    {
+     "label": "HELD on ALM-018",
+     "pass": true,
+     "detail": "HELD"
+    },
+    {
+     "label": "UNHOLD refused while the bottle is down",
+     "pass": true,
+     "detail": "hold alarm ALM-018 still active"
+    },
+    {
+     "label": "UNHOLD refused until acknowledged",
+     "pass": true,
+     "detail": "hold alarm ALM-018 not acknowledged"
+    },
+    {
+     "label": "UNHOLD → EXECUTE",
+     "pass": true,
+     "detail": "EXECUTE"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "HOLDING",
+    "HELD",
+    "UNHOLDING",
+    "EXECUTE",
+    "HOLDING",
+    "HELD",
+    "UNHOLDING",
+    "EXECUTE"
+   ],
+   "simDurationMs": 9920,
+   "seed": 2222,
+   "traceHash": "321e0613",
+   "evidenceId": "EV-FAT-22-2bf07d5c",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-23",
+   "title": "Four consecutive rejects hold the line",
+   "requirement": "URS-06 Closed-loop fill-weight control",
+   "expected": "Nozzle 3 rejected 4 times in a row; ALM-010 HOLD; HELD",
+   "actual": "4/4 assertions passed · final state HELD · alarms [ALM-010]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Weight control disabled",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "ALM-010 raised",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "HELD",
+     "pass": true,
+     "detail": "HELD"
+    },
+    {
+     "label": "Nozzle 3 has 4 consecutive rejects",
+     "pass": true,
+     "detail": "4"
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE",
+    "STARTING",
+    "EXECUTE",
+    "HOLDING",
+    "HELD"
+   ],
+   "simDurationMs": 19080,
+   "seed": 2323,
+   "traceHash": "aade2089",
+   "evidenceId": "EV-FAT-23-8b2aed14",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-24",
+   "title": "Maintenance mode and jogs",
+   "requirement": "URS-18 Maintenance functions",
+   "expected": "Jogs need Supervisor and MAINTENANCE; each jog completes; START refused in MAINTENANCE",
+   "actual": "11/11 assertions passed · final state IDLE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Operator jog denied",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Jog refused in PRODUCTION mode",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "MAINTENANCE selected",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Jog nozzle accepted",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Nozzle reaches down",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Jog capper",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Test reject pusher 2",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Jog index one pitch group",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Index back in position",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "START refused in MAINTENANCE",
+     "pass": true,
+     "detail": "machine is in MAINTENANCE mode"
+    },
+    {
+     "label": "No alarms raised by the jogs",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "STOPPED",
+    "RESETTING",
+    "IDLE"
+   ],
+   "simDurationMs": 3900,
+   "seed": 2424,
+   "traceHash": "dec7f83a",
+   "evidenceId": "EV-FAT-24-f6f234bd",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  }
+ ]
+}

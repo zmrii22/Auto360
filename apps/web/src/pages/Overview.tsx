@@ -4,9 +4,9 @@ import { IO_DICTIONARY, type SimSnapshot } from '@autoline/contracts';
 import { runtime } from '../runtime/runtime.ts';
 import { setPref, type Prefs } from '../runtime/prefs.ts';
 import { useUi } from '../runtime/hooks.ts';
-import { CellScene, type CameraPreset } from '../scene/CellScene.tsx';
+import { CellScene, recipeOf, type CameraPreset } from '../scene/CellScene.tsx';
 import { COMPONENTS, type ComponentId } from '../scene/components.ts';
-import { ActiveAlarms, CommandPanel, CountersPanel, PermissivesPanel } from '../hmi/panels.tsx';
+import { ActiveAlarms, BatchPanel, CommandPanel, PermissivesPanel } from '../hmi/panels.tsx';
 import { ComponentDrawer } from '../hmi/drawers.tsx';
 import { fmtTime, fmtVal } from '../ui/kit.tsx';
 
@@ -34,20 +34,19 @@ function NoScene({ reason }: { reason: string }) {
   return (
     <div className="empty" style={{ paddingTop: 80 }}>
       <strong>3D view unavailable</strong>
-      {reason}. The controller and every HMI page still work. Use the Auto Cycle page for the line schematic.
+      {reason}. The controller and every HMI page still work. Use the Line page for the station schematic.
     </div>
   );
 }
 
 const LAYERS: Array<{ key: keyof Prefs; label: string }> = [
   { key: 'showLabels', label: 'Labels' },
-  { key: 'showBeams', label: 'Beams' },
   { key: 'showIoOverlay', label: 'I/O' },
-  { key: 'showTracking', label: 'Tracking' },
-  { key: 'showBounds', label: 'Bounds' },
+  { key: 'showTracking', label: 'Register' },
+  { key: 'showGuards', label: 'Guards' },
 ];
 
-export function Overview({ prefs, onOpenAlarms }: { prefs: Prefs; onOpenAlarms: () => void }) {
+export function Overview({ prefs, onOpenAlarms, onOpenBatch }: { prefs: Prefs; onOpenAlarms: () => void; onOpenBatch: () => void }) {
   const ui = useUi();
   const s = ui.snap;
   const [preset, setPreset] = useState<CameraPreset>('iso');
@@ -127,35 +126,34 @@ export function Overview({ prefs, onOpenAlarms }: { prefs: Prefs; onOpenAlarms: 
 
         {hover && !selected ? <Tooltip id={hover} s={s} x={mouse.x} y={mouse.y} /> : null}
 
-        <div className="scene-legend" aria-label="Product label legend">
+        <div className="scene-legend" aria-label="Legend">
           <span>
-            <i style={{ background: '#2a62a8' }} />
-            Class A
+            <i style={{ background: recipeOf(s).liquidColor }} />
+            {recipeOf(s).id} product
           </span>
-          <span>
-            <i style={{ background: '#7a4ea3' }} />
-            Class B
-          </span>
-          <span>
-            <i style={{ background: '#b58c5c' }} />
-            Unknown
-          </span>
-          <span>
-            <i style={{ background: '#6b7178' }} />
-            Ambiguous
-          </span>
+          {prefs.showTracking ? (
+            <>
+              <span>
+                <i style={{ background: '#1d7238' }} />
+                Tracked, good so far
+              </span>
+              <span>
+                <i style={{ background: '#c62e24', clipPath: 'polygon(50% 0, 100% 100%, 0 100%)' }} />
+                Marked reject
+              </span>
+            </>
+          ) : null}
         </div>
         <div className="scene-state-overlay" aria-hidden>
-          t {fmtTime(s.simulationTimeMs)} · tick {s.tick} · {s.plant.beltSpeed.toFixed(2)} m/s{ui.paused ? ' · PAUSED' : ''}
+          t {fmtTime(s.simulationTimeMs)} · tick {s.tick} · step {s.step} · index {(s.plant.indexProgress * 100).toFixed(0)} %{ui.paused ? ' · PAUSED' : ''}
         </div>
-
         {selected ? <ComponentDrawer id={selected} s={s} testMode={prefs.testMode} onClose={() => setSelected(null)} /> : null}
       </div>
 
       <div className="rail" aria-label="Operator controls">
         <CommandPanel s={s} />
         <PermissivesPanel s={s} />
-        <CountersPanel s={s} />
+        <BatchPanel s={s} onOpenBatch={onOpenBatch} />
         <ActiveAlarms s={s} compact onOpen={onOpenAlarms} />
       </div>
     </div>

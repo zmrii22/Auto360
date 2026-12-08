@@ -4,7 +4,7 @@
  *   active+unacked → cleared+unacked (RTN unacknowledged) → acked → normal
  * Latching alarms stay listed after RTN+ack until an explicit RESET.
  */
-import { ALARMS, SEVERITY_RANK, type AlarmId, type AlarmInstance } from '@autoline/contracts';
+import { ALARMS, SEVERITY_RANK, type AlarmAction, type AlarmId, type AlarmInstance } from '@autoline/contracts';
 
 export interface AlarmCondition {
   active: boolean;
@@ -90,16 +90,16 @@ export class AlarmManager {
     return n;
   }
 
-  /** Alarms that prevent a RESET: still active or not yet acknowledged. */
-  resetBlockers(): AlarmInstance[] {
-    return [...this.instances.values()].filter((i) => ALARMS[i.id].latching && (i.active || !i.acknowledged));
+  /** Latched alarms with the given action that are still active or unacknowledged. */
+  blockers(action?: AlarmAction): AlarmInstance[] {
+    return [...this.instances.values()].filter((i) => ALARMS[i.id].latching && (action === undefined || ALARMS[i.id].action === action) && (i.active || !i.acknowledged));
   }
 
-  /** Remove latched alarms that are cleared and acknowledged. Returns the removed IDs. */
-  reset(): AlarmId[] {
+  /** Remove latched alarms (optionally of one action) that are cleared and acknowledged. */
+  reset(action?: AlarmAction): AlarmId[] {
     const removed: AlarmId[] = [];
     for (const inst of [...this.instances.values()]) {
-      if (ALARMS[inst.id].latching && !inst.active && inst.acknowledged) {
+      if (ALARMS[inst.id].latching && (action === undefined || ALARMS[inst.id].action === action) && !inst.active && inst.acknowledged) {
         this.instances.delete(inst.id);
         removed.push(inst.id);
         this.transitions.push({ id: inst.id, kind: 'REMOVED', detail: inst.detail });
@@ -116,16 +116,22 @@ export class AlarmManager {
     return this.instances.get(id);
   }
 
-  /** Any alarm that trips the machine is currently present (active or latched). */
-  hasTrippingAlarm(): boolean {
-    for (const inst of this.instances.values()) if (ALARMS[inst.id].tripsMachine) return true;
-    return false;
+  /** Any present (listed) alarm with this action. */
+  present(action: AlarmAction): AlarmInstance | undefined {
+    for (const inst of this.instances.values()) if (ALARMS[inst.id].action === action) return inst;
+    return undefined;
   }
 
-  newlyRaisedTripping(): AlarmTransition | undefined {
-    return this.transitions.find((t) => t.kind === 'RAISED' && ALARMS[t.id].tripsMachine);
+  /** Any alarm with this action whose condition is currently true. */
+  activeWith(action: AlarmAction): AlarmInstance | undefined {
+    for (const inst of this.instances.values()) if (inst.active && ALARMS[inst.id].action === action) return inst;
+    return undefined;
   }
 
+  /** Alarms of this action raised since the last drain. */
+  raisedWith(action: AlarmAction): AlarmTransition | undefined {
+    return this.transitions.find((t) => t.kind === 'RAISED' && ALARMS[t.id].action === action);
+  }
   hasUnacknowledged(minRank = SEVERITY_RANK.MEDIUM): boolean {
     for (const inst of this.instances.values()) {
       if (!inst.acknowledged && SEVERITY_RANK[ALARMS[inst.id].severity] <= minRank) return true;

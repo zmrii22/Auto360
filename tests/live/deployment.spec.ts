@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { prepare, startAndWaitExecute } from '../e2e/helpers.ts';
 
 /**
  * Checks specific to the published static site (GitHub Pages). Run with
@@ -43,8 +44,8 @@ test.describe('published static demo', () => {
       if (r.resourceType() === 'xhr' || r.resourceType() === 'fetch') xhr.push(r.url());
     });
     await page.goto('./#/overview');
-    await page.getByTestId('cmd-start').click();
-    await expect(page.getByTestId('machine-state')).toHaveText(/RUNNING/, { timeout: 8000 });
+    await prepare(page, 'LIVE-LV03');
+    await startAndWaitExecute(page);
     await page.waitForTimeout(3000);
     expect(sockets).toEqual([]);
     // fetch/xhr allowed only for the site's own static files (fonts, modules)
@@ -58,11 +59,12 @@ test.describe('published static demo', () => {
     await expect(page.getByText('VIRTUAL ONLY')).toBeVisible();
   });
 
-  test('LV-05 a reload starts a fresh simulation in IDLE, never a "still running" machine (NFR-005)', async ({ page }) => {
+  test('LV-05 a reload starts a fresh simulation in STOPPED with no session, never a "still running" machine', async ({ page }) => {
     await page.goto('./#/overview');
-    await page.getByTestId('cmd-start').click();
-    await expect(page.getByTestId('machine-state')).toHaveText(/RUNNING/, { timeout: 8000 });
+    await prepare(page, 'LIVE-LV05');
+    await startAndWaitExecute(page);
     await page.reload();
-    await expect(page.getByTestId('machine-state')).toHaveText(/IDLE/);
+    await expect(page.getByTestId('machine-state')).toHaveText(/STOPPED/);
+    await expect(page.getByTestId('login')).toBeVisible();
   });
 });

@@ -48,7 +48,7 @@ export function IoDiagnostics() {
         <h1>I/O diagnostics</h1>
         <p>Logical tags only. These are not rack addresses or validated wiring. Every value is read from the current controller snapshot.</p>
         <span className="spacer" />
-        <Btn label="Export CSV" size="sm" icon={<Download size={13} aria-hidden />} onClick={() => download('autoline360_io_dictionary.csv', ioDictionaryCsv(), 'text/csv')} />
+        <Btn label="Export CSV" size="sm" icon={<Download size={13} aria-hidden />} onClick={() => download('olf4_io_dictionary.csv', ioDictionaryCsv(), 'text/csv')} />
       </div>
       <Plate
         title="Signals"

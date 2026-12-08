@@ -1,56 +1,82 @@
 # 05 · HMI screens and interaction matrix
 
-Design basis: ISA-101 high-performance HMI.
-- **Surfaces and controls:** neutral grey surfaces; colour reserved for abnormal states and for actionable controls.
-- **Status display:** every status appears as a shape and text, never colour alone.
-- **Data typography:** tabular figures for all values.
-- **Visual identity:** the rating-plate visual language, with engraved labels over values in ruled cells. Clicking a 3D component opens its rating plate.
+Design basis: ISA-101 high-performance HMI, with the rating-plate visual language described in [`apps/web/PRODUCT.md`](../apps/web/PRODUCT.md).
 
-Screenshots (captured by the E2E run): `docs/evidence/screenshots/`.
+- Graphite shell and aluminium plates; engraved labels over values in ruled cells; zero radius.
+- Colour is reserved for abnormal states and actionable controls. Every state is also given as shape and text, so the screen reads without colour.
+- Tabular figures for every value. Full keyboard operation; reduced motion respected.
 
-## Shell
+Screenshots from the E2E run: [`docs/evidence/screenshots/`](evidence/screenshots/).
+
+## 1. Shell
 
 | Region | Content |
 |---|---|
-| Header | `AUTOLINE 360 · SIMULATION MODE`, permanent badge "SIMULATED MACHINE — NOT CONNECTED TO INDUSTRIAL HARDWARE", state, link, sim clock, scenario, "E-stop simulated · not safety-rated" |
-| Left rail | 9 screens, with an unacknowledged-alarm count badge |
-| Bottom dock | Event trace (filter, follow/freeze) and I/O quick monitor. Hidden on phones |
-| Test panel | Fault injection and plant actions. Off by default; Configuration → Test mode. Docks left so the command rail stays usable |
+| Header | Product name, permanent "SIMULATED" badge, PackML state, mode, batch number, simulated clock, scenario, logged-in user with LOG IN / LOG OUT |
+| Left navigation | 11 pages. The Batch entry shows "!" when the batch is COMPLETE or CLOSED and is waiting for a signature. |
+| Main area | The selected page |
+| Bottom dock | Event trace (state changes, commands, rejections, alarms, rejects, batch events) |
+| Toasts | Command rejections with the controller's reason; audit-chain failure |
+| Dialogs | Log in, electronic signature (native `<dialog>`, Esc closes) |
 
-## Screens
+### Function keys
 
-| Screen | Purpose | Key controls / data |
-|---|---|---|
-| Overview | Run the line | 3D cell (camera presets, layers: labels, beams, I/O, tracking, bounds), sim pause/step/speed. Command rail: START, STOP, ACK, RESET, Sim E-stop; permissives, production counts, active alarms. Rating-plate drawer on component click |
-| Auto cycle | Follow the sort | Line schematic with live sensors and diverters, tracking FIFO table (slot, class, destination, position, age) |
-| Manual | Jog safely | AUTO/MANUAL switch, diverter and conveyor jog with stated denial reasons, action log |
-| I/O diagnostics | Find a signal | Filterable, sortable table: tag, value, type, simulated source, last change, forced fault; CSV export |
-| Alarms | Recover | Active list (ACK per alarm or all), history, recovery steps, full catalogue |
-| Production | Judge output | Shift summary (A, B, reject, yield, throughput, availability, uptime/downtime), cumulative trend with fault shading, bin levels |
-| Configuration | Change settings | Speed, target, feed interval, lane capacities, lane-full rule, all with an audit preview of old → new. Scenarios, trace save/load/replay, display preferences |
-| FAT runner | Prove behaviour | Run one or all 18 scenarios; per-scenario precondition, steps, expected, actual, assertions, state sequence, evidence ID; CSV/JSON export. Labelled VIRTUAL ONLY |
-| Architecture | Explain | State diagram (live state highlighted), tick data flow, Mode A vs Mode B, ST ↔ TS cross-reference, limits |
+| Key | Action |
+|---|---|
+| F2 | START |
+| F3 | STOP |
+| F4 | Acknowledge all |
+| F5 | RESET, or CLEAR when ABORTED |
 
-## Interaction matrix
+Function keys are ignored while a dialog is open.
 
-| Action | Where | Allowed when | If not allowed |
+## 2. Pages
+
+| # | Page | Purpose | Main elements |
 |---|---|---|---|
-| START | rail, F2 | IDLE, AUTO, all permissives | Button struck through with the reason (for example "permissives: Guard closed"); controller rejects with a toast |
-| STOP | rail, F3 | any | — |
-| ACK | rail, F4, Alarms page | an unacknowledged alarm exists | disabled: "nothing to acknowledge" |
-| RESET | rail, F5 | FAULT, every latching alarm cleared and acknowledged | disabled with the blocking alarm; controller rejects with a toast |
-| Sim E-stop | rail | any | — (note: not safety-rated) |
-| Mode switch | Manual, rail | IDLE, no manual motion | rejected with reason |
-| Jog | Manual | MANUAL, IDLE, E-stop/guard/air healthy | rejected with reason |
-| Apply settings | Configuration | values in range; rule change not while RUNNING/PRECHECK | rejected, ALM-012, old value kept |
-| Reset counters | Production | not RUNNING/PRECHECK/STOPPING | rejected with reason |
-| Clear line | Test panel | belt at standstill | disabled: "belt moving" |
+| 1 | Overview | Run the line | 3D cell with layers (labels, I/O, register, guards); command panel; permissives; batch summary; active alarms. Clicking a component opens its rating plate. |
+| 2 | Line | Follow the cycle | Cycle steps WAIT/INDEX/SETTLE/WORK; 7 × 4 shift register with each bottle's tare, dose, net, torque, vision and reject reason; discharge verification; reject reasons |
+| 3 | Batch | Batch lifecycle | Create batch (number, recipe, target); end batch with reason; electronic batch record: status, reconciliation, deviations, signatures; sign PERFORMED / RELEASED; export EBR as JSON and CSV |
+| 4 | Quality | Process capability | Net-weight chart with tolerance band (one marker shape per head, hollow = rejected); per-nozzle mean, σ, Cpk and correction; OEE; reject Pareto |
+| 5 | Maintenance | Mechanical checks | PRODUCTION / MAINTENANCE mode; jog index, nozzle beam, capping head; test each reject pusher; consumables; live I/O |
+| 6 | I/O | Diagnostics | Filterable I/O table with live values, meaning and simulated source; CSV export of the dictionary |
+| 7 | Alarms | Respond to alarms | Active and history lists; action (ABORT/HOLD/SUSPEND/NONE) and latching per row; cause, operator action and recovery steps; acknowledge; UNHOLD / CLEAR / RESET with the reason it is blocked |
+| 8 | Audit trail | Review records | Filter by text and outcome (OK / DENIED / FAILED); verify hash chain; CSV export |
+| 9 | Settings | Configure | Setpoints with reason and preview; users and unlock; scenarios; save and replay a trace; display preferences, including the test-mode fault panel |
+| 10 | FAT | Virtual FAT | Run one or all 24 scenarios; assertions per scenario; JSON and CSV export, labelled virtual-only |
+| 11 | Architecture | Explain the design | Layer diagram, PackML state diagram, ST cross-reference, limitations |
 
-Disabled controls stay focusable (`aria-disabled`) so keyboard and screen-reader users can find out *why* an action is unavailable.
+## 3. Roles and permissions
 
-## Accessibility
+Demo accounts (not security): `op1` / `op1234` (Operator), `sup1` / `sup1234` (Supervisor), `adm1` / `adm1234` (Administrator).
 
-- Keyboard: all controls are native buttons, inputs and links. F2–F5 function keys work as on panel HMIs.
-- No information is carried by colour alone: severity shapes, state icons, TRUE/FALSE text.
-- Reduced motion: follows the OS setting by default; adjustable in Configuration. It disables camera flights and drawer animation; the machine's behaviour is unchanged.
-- The event trace is an ARIA `log`; rejections use `role="alert"`.
+| Action | No session | Operator | Supervisor | Administrator |
+|---|---|---|---|---|
+| STOP | ✔ | ✔ | ✔ | ✔ |
+| START, HOLD, UNHOLD, RESET, CLEAR, acknowledge | — | ✔ | ✔ | — |
+| Create / end batch, confirm line clearance | — | ✔ | ✔ | — |
+| Sign PERFORMED | — | ✔ | ✔ | — |
+| Sign RELEASED | — | — | ✔ (not the PERFORMED signer) | — |
+| Change setpoint, change mode, jog, test reject | — | — | ✔ | — |
+| Unlock user | — | — | — | ✔ |
+
+- Three failed logins lock an account; only an administrator can unlock it.
+- A session ends after 15 minutes without activity.
+- Every accepted, denied or failed action is written to the audit trail.
+
+## 4. Interaction matrix
+
+| Situation | What the HMI shows | What the operator does |
+|---|---|---|
+| Fresh load | STOPPED, no user, START disabled with reason | Log in, create a batch, RESET, START |
+| Command not allowed | Button disabled with the reason; a forced command gives a toast with the controller's reason and an audit entry | Read the reason |
+| SUSPENDED | Amber, "SUSPENDED" with the cause (e.g. infeed starved) | Fix upstream/downstream; the line resumes by itself |
+| HELD | Amber, hold alarm with nozzle or cause | Inspect, acknowledge, UNHOLD |
+| ABORTED | Red, abort alarm, line clearance pending | Fix, acknowledge, CLEAR, remove bottles, confirm clearance, RESET |
+| COMPLETE | Batch "!" badge, reconciliation | Sign PERFORMED; supervisor signs RELEASED |
+| Setpoint out of range | ALM-020 and inline error; old value kept | Enter a value inside the shown limits |
+| Audit chain broken | Error toast; Audit page shows the first bad entry | Investigate; the record is no longer trustworthy |
+
+## 5. Test mode
+
+The Simulation panel injects plant faults (20 kinds in four groups: Safety, Machine, Product, Upstream / downstream). Each fault shows the alarm and reaction it is expected to cause. Product faults (bad tare, missing cap, slanted cap) are one-shot: armed, then applied to the next bottle. The panel is hidden unless test mode is enabled in Settings and is labelled simulation only.

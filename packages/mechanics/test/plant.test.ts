@@ -1,107 +1,81 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONFIG, LAYOUT, safeOutputs, type OutputImage } from '@autoline/contracts';
-import { Plant, Rng } from '../src/index.ts';
+import { RECIPES, safeOutputs, type OutputImage } from '@autoline/contracts';
+import { Plant } from '../src/index.ts';
 
-const cfg = () => DEFAULT_CONFIG;
-const run = (o: Partial<OutputImage>): OutputImage => ({ ...safeOutputs(), ...o });
+const recipe = () => RECIPES['R-100'];
 
-describe('Rng', () => {
-  it('is deterministic per seed', () => {
-    const a = new Rng(42);
-    const b = new Rng(42);
-    const c = new Rng(43);
-    const sa = Array.from({ length: 5 }, () => a.next());
-    expect(sa).toEqual(Array.from({ length: 5 }, () => b.next()));
-    expect(sa).not.toEqual(Array.from({ length: 5 }, () => c.next()));
-    expect(sa.every((v) => v >= 0 && v < 1)).toBe(true);
-  });
-});
+function step(p: Plant, o: Partial<OutputImage>, ms: number) {
+  const out = { ...safeOutputs(), ...o };
+  for (let t = 0; t < ms; t += 20) {
+    p.sense();
+    p.actuate(out, 20);
+  }
+}
 
-describe('Plant mechanics', () => {
-  it('belt ramps up with VFD acceleration and coasts when run drops', () => {
-    const p = new Plant(1, cfg);
-    p.actuate(run({ DO_ConveyorRun: true, AO_SpeedRef: 0.5 }), 100);
-    const v1 = p.sense().AI_ActualSpeed;
-    expect(v1).toBeGreaterThan(0);
-    expect(v1).toBeLessThan(0.5);
-    for (let i = 0; i < 20; i++) p.actuate(run({ DO_ConveyorRun: true, AO_SpeedRef: 0.5 }), 100);
-    expect(p.sense().AI_ActualSpeed).toBeCloseTo(0.5, 3);
-    for (let i = 0; i < 10; i++) p.actuate(safeOutputs(), 100);
-    expect(p.sense().AI_ActualSpeed).toBe(0);
+describe('Plant', () => {
+  it('is deterministic for a seed', () => {
+    const a = new Plant(7, recipe);
+    const b = new Plant(7, recipe);
+    step(a, { DO_IndexStart: true, DO_InfeedEnable: true }, 600);
+    step(b, { DO_IndexStart: true, DO_InfeedEnable: true }, 600);
+    expect(JSON.stringify(a.snapshot())).toBe(JSON.stringify(b.snapshot()));
   });
 
-  it('encoder counts 1000 pulses per metre of belt travel', () => {
-    const p = new Plant(1, cfg);
-    for (let i = 0; i < 300; i++) p.actuate(run({ DO_ConveyorRun: true, AO_SpeedRef: 0.5 }), 20);
-    const s = p.snapshot([]);
-    expect(p.sense().AI_EncoderPulses).toBe(Math.floor(s.encoderM * 1000));
+  it('one index takes about 420 ms and loads the infeed group', () => {
+    const p = new Plant(1, recipe);
+    step(p, { DO_IndexStart: true, DO_InfeedEnable: true }, 200);
+    expect(p.sense().DI_IndexInPosition).toBe(false);
+    step(p, { DO_IndexStart: true, DO_InfeedEnable: true }, 300);
+    const i = p.sense();
+    expect(i.DI_IndexInPosition).toBe(true);
+    expect([i.DI_BottlePresent_1, i.DI_BottlePresent_2, i.DI_BottlePresent_3, i.DI_BottlePresent_4].filter(Boolean).length).toBeGreaterThanOrEqual(3);
   });
 
-  it('products only move when the belt moves, and break the entry beam', () => {
-    const p = new Plant(7, cfg);
-    p.feedOne('A');
-    p.actuate(safeOutputs(), 20);
-    const x0 = p.snapshot([]).products[0]!.x;
-    for (let i = 0; i < 50; i++) p.actuate(safeOutputs(), 20);
-    expect(p.snapshot([]).products[0]!.x).toBe(x0);
-    let sawEntry = false;
-    for (let i = 0; i < 200; i++) {
-      p.actuate(run({ DO_ConveyorRun: true, AO_SpeedRef: 0.4 }), 20);
-      if (p.sense().DI_PE_Entry) sawEntry = true;
+  it('dosing with no bottle under the nozzle is counted as spill', () => {
+    const p = new Plant(2, recipe);
+    step(p, { DO_NozzleDive: true }, 200);
+    step(p, { DO_NozzleDive: true, DO_PumpDose_1: true, AO_PumpVolume_1: 10 }, 200);
+    expect(p.snapshot().spilledMl).toBeGreaterThan(9);
+  });
+
+  it('guard door open drops servo and pump ready', () => {
+    const p = new Plant(3, recipe);
+    p.inject('DOOR_OPEN');
+    const i = p.sense();
+    expect(i.DI_DoorsClosed).toBe(false);
+    expect(i.DI_IndexServoReady).toBe(false);
+    expect(i.DI_PumpReady).toBe(false);
+  });
+
+  it('pneumatics hold position without air', () => {
+    const p = new Plant(4, recipe);
+    p.inject('AIR_LOW');
+    step(p, { DO_NozzleDive: true }, 400);
+    expect(p.sense().DI_NozzleBeamUp).toBe(true);
+  });
+
+  it('one-shot faults clear themselves after use', () => {
+    const p = new Plant(5, recipe);
+    p.inject('BAD_TARE');
+    step(p, { DO_IndexStart: true, DO_InfeedEnable: true }, 500);
+    expect(p.hasFault('BAD_TARE')).toBe(false);
+  });
+
+  it('tank inlet raises the level and the pumps draw it down', () => {
+    const p = new Plant(6, recipe);
+    const before = p.tankPct;
+    step(p, { DO_TankInletValve: true }, 1000);
+    expect(p.tankPct).toBeGreaterThan(before);
+  });
+
+  it('line clearance removes every bottle in the machine', () => {
+    const p = new Plant(8, recipe);
+    for (let k = 0; k < 3; k++) {
+      step(p, { DO_IndexStart: true, DO_InfeedEnable: true }, 480);
+      step(p, {}, 40);
     }
-    expect(sawEntry).toBe(true);
-  });
-
-  it('cylinder needs air and reports end positions', () => {
-    const p = new Plant(1, cfg);
-    p.actuate(run({ DO_DivA_Extend: true }), 300);
-    expect(p.sense().DI_DivA_Extended).toBe(true);
-    expect(p.sense().DI_DivA_Home).toBe(false);
-    p.actuate(safeOutputs(), 300);
-    p.inject('LOW_AIR');
-    p.actuate(run({ DO_DivA_Extend: true }), 300);
-    expect(p.sense().DI_DivA_Home).toBe(true);
-    expect(p.sense().DI_AirHealthy).toBe(false);
-  });
-
-  it('jam stalls the belt even with run commanded', () => {
-    const p = new Plant(1, cfg);
-    for (let i = 0; i < 100; i++) p.actuate(run({ DO_ConveyorRun: true, AO_SpeedRef: 0.5 }), 20);
-    p.inject('JAM');
-    for (let i = 0; i < 100; i++) p.actuate(run({ DO_ConveyorRun: true, AO_SpeedRef: 0.5 }), 20);
-    expect(p.sense().AI_ActualSpeed).toBe(0);
-    expect(p.clear('JAM').accepted).toBe(true);
-  });
-
-  it('refuses to clear the line while the belt moves', () => {
-    const p = new Plant(1, cfg);
-    for (let i = 0; i < 50; i++) p.actuate(run({ DO_ConveyorRun: true, AO_SpeedRef: 0.5 }), 20);
-    expect(p.clearLine().accepted).toBe(false);
-  });
-
-  it('E-stop and guard drop drive ready (STO model)', () => {
-    const p = new Plant(1, cfg);
-    p.inject('ESTOP');
-    expect(p.sense().DI_DriveReady).toBe(false);
-    expect(p.sense().DI_EStopHealthy).toBe(false);
-    p.clear('ESTOP');
-    expect(p.sense().DI_DriveReady).toBe(true);
-  });
-
-  it('class bits reflect the product under the classifier', () => {
-    const p = new Plant(1, cfg);
-    p.feedOne('B');
-    let seen = false;
-    for (let i = 0; i < 400; i++) {
-      p.actuate(run({ DO_ConveyorRun: true, AO_SpeedRef: 0.4 }), 20);
-      const s = p.sense();
-      if (s.DI_PE_Classify) {
-        expect(s.DI_ClassB).toBe(true);
-        expect(s.DI_ClassA).toBe(false);
-        seen = true;
-      }
-    }
-    expect(seen).toBe(true);
-    expect(LAYOUT.classifyX).toBeGreaterThan(LAYOUT.peEntryX);
+    expect(p.bottlesInMachine).toBeGreaterThan(0);
+    expect(p.removeBottles().accepted).toBe(true);
+    expect(p.bottlesInMachine).toBe(0);
   });
 });

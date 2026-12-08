@@ -1,79 +1,82 @@
 (* =====================================================================
-   AutoLine 360 - GVL_Config
+   AutoLine 360 - OLF-4 - controller constants
    STATUS: NOT COMPILER VERIFIED. PLC_RUNTIME_VALIDATION=NOT_VERIFIED.
-   Mirrors 1:1: packages/contracts/src/config.ts (CONTROL_PARAMS, LIMITS)
-   and packages/contracts/src/layout.ts (LAYOUT, TIMING).
-   Positions are SIMULATED cell geometry, not a real machine drawing.
+   Mirrors: CONTROL_PARAMS, SETPOINTS and layout constants in
+            packages/contracts/src/config.ts and layout.ts
    ===================================================================== *)
-
 {attribute 'qualified_only'}
 VAR_GLOBAL CONSTANT
-    (* Task: the TS simulator scans every 20 ms. The PLC task cycle MUST be
-       configured to the same value, or tScanCycle must be replaced by a
-       measured cycle time before any comparison with simulator traces. *)
-    tScanCycle              : TIME := T#20MS;
+    tScanCycle            : TIME := T#20MS;   (* must equal the cyclic task interval *)
+    diScanMs              : DINT := 20;
 
-    (* Sequence *)
-    tPrecheckMin            : TIME := T#600MS;
-    tPrecheckTimeout        : TIME := T#3S;
-    tBatchRunout            : TIME := T#1500MS;
+    (* geometry: 7 station groups x 4 heads *)
+    iHeads                : INT := 4;
+    iGroups               : INT := 7;
+    G_INFEED              : INT := 0;
+    G_TARE_IN             : INT := 1;
+    G_FILL                : INT := 2;
+    G_CAP                 : INT := 3;
+    G_TARE_OUT            : INT := 4;
+    G_VISION              : INT := 5;
+    G_DISCHARGE           : INT := 6;
 
-    (* Supervision *)
-    tEntryDwellLimit        : TIME := T#2500MS;
-    tStallDetect            : TIME := T#1500MS;
-    rStallSpeedRatio        : REAL := 0.2;
-    rTravelWatchdogFactor   : REAL := 1.8;
-    tTravelWatchdogMargin   : TIME := T#3S;
-    tLaneExitTimeout        : TIME := T#3500MS;
-    tHeartbeatTimeout       : TIME := T#1S;
-    rStandstillSpeed        : REAL := 0.01;     (* m/s *)
+    (* PackML acting-state times *)
+    tResettingMin         : TIME := T#500MS;
+    tResettingTimeout     : TIME := T#5S;
+    tStarting             : TIME := T#600MS;
+    tUnholding            : TIME := T#300MS;
+    tAborting             : TIME := T#300MS;
+    tClearing             : TIME := T#300MS;
+    tSuspendResume        : TIME := T#1S;
 
-    (* Diverters *)
-    tDiverterFbTimeout      : TIME := T#600MS;
-    tDiverterHold           : TIME := T#320MS;
-    rDiverterLeadM          : REAL := 0.07;     (* fire this far before centreline *)
+    (* machine cycle and station supervision *)
+    tIndexTimeout         : TIME := T#1500MS;
+    tSettle               : TIME := T#200MS;
+    tNozzleTimeout        : TIME := T#800MS;
+    tCapperTimeout        : TIME := T#800MS;
+    tDoseTimeoutMargin    : TIME := T#500MS;
+    tDoseMinBusy          : TIME := T#60MS;
+    rPumpNominalFlow      : REAL := 160.0;    (* mL/s, machine data *)
+    tCapSpin              : TIME := T#420MS;
+    tCapSample            : TIME := T#480MS;  (* spin + 60 ms *)
+    tRejectPush           : TIME := T#250MS;
+    diRejectConfirmMs     : DINT := 800;
+    diOutfeedConfirmMs    : DINT := 1500;
 
-    (* Tracking windows and exit de-duplication *)
-    rClassifyWindowM        : REAL := 0.25;
-    rRejectWindowM          : REAL := 0.35;
-    tExitLockout            : TIME := T#150MS;
+    (* weight control *)
+    rWcLimit              : REAL := 0.06;     (* +/- 6 % clamp *)
+    rWcDeadband           : REAL := 0.003;
+    usiWcSamples          : USINT := 3;
+    rWcGainFine           : REAL := 0.5;
+    rWcGainCoarse         : REAL := 1.0;
+    uiConsecutiveRejectLimit : UINT := 4;
 
-    (* Manual *)
-    tJogConveyorMax         : TIME := T#2S;
-    rJogConveyorSpeed       : REAL := 0.12;     (* m/s *)
-    tJogDiverter            : TIME := T#600MS;
+    (* load cells and tank *)
+    rLoadCellMinG         : REAL := -5.0;
+    rLoadCellMaxG         : REAL := 1000.0;
+    rEmptyCellMaxG        : REAL := 5.0;
+    rTankInletOpenPct     : REAL := 40.0;
+    rTankInletClosePct    : REAL := 80.0;
 
-    (* Layout (simulated cell, metres from belt start) *)
-    rPeEntryX               : REAL := 0.6;
-    rClassifyX              : REAL := 1.25;
-    rDiverterAX             : REAL := 2.85;
-    rDiverterBX             : REAL := 3.65;
-    rPeRejectX              : REAL := 4.8;
-    rConveyorEnd            : REAL := 5.0;
-    rLaneLength             : REAL := 0.9;
-    rProductLength          : REAL := 0.2;
-    rEncoderPulsesPerM      : REAL := 1000.0;
+    (* jog *)
+    tJogPusher            : TIME := T#300MS;
+    tJogPusherReturn      : TIME := T#900MS;
 
-    (* Parameter limits (FR-022). Out-of-range writes raise ALM-012. *)
-    rSpeedMin               : REAL := 0.1;
-    rSpeedMax               : REAL := 0.8;
-    udiTargetMax            : UDINT := 100000;
-    uiFeedIntervalMin       : UINT := 800;
-    uiFeedIntervalMax       : UINT := 10000;
-    uiLaneCapacityMin       : UINT := 1;
-    uiLaneCapacityMax       : UINT := 500;
-
-    (* FIFO size *)
-    MAX_SLOTS               : USINT := 32;
+    (* setpoint limits (validated range; changes need a reason at the SCADA layer) *)
+    uiCycleRateMin        : UINT := 10;
+    uiCycleRateMax        : UINT := 45;
+    rFillTrimMin          : REAL := -2.0;
+    rFillTrimMax          : REAL := 2.0;
+    udiBatchTargetMax     : UDINT := 20000;
 END_VAR
 
+(* ---------------------------------------------------------------------
+   Separate GVL object: GVL_Setpoints (accepted operator setpoints)
+   --------------------------------------------------------------------- *)
 {attribute 'qualified_only'}
-VAR_GLOBAL PERSISTENT
-    (* Accepted operator settings (validated copies of GVL_HMI requests). *)
-    rSpeedSetpoint          : REAL := 0.45;
-    udiTargetCount          : UDINT := 0;       (* 0 = unlimited *)
-    uiFeedIntervalMs        : UINT := 1800;
-    uiLaneCapacityA         : UINT := 60;
-    uiLaneCapacityB         : UINT := 60;
-    xLaneFullRulePause      : BOOL := FALSE;    (* FALSE = REROUTE_TO_REJECT *)
+VAR_GLOBAL PERSISTENT   (* object name: GVL_Setpoints *)
+    (* accepted setpoints *)
+    uiCycleRateLimit      : UINT := 40;      (* cycles/min, one cycle = 4 bottles *)
+    rFillTrimPct          : REAL := 0.0;
+    xWeightControl        : BOOL := TRUE;
 END_VAR

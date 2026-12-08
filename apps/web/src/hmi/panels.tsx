@@ -1,23 +1,84 @@
 import { useMemo, useState } from 'react';
-import { BellOff, CircleCheck, CircleX, Hand, OctagonX, Play, RotateCcw, Square, Cog } from 'lucide-react';
-import { ALARMS, type IoTag, type SimSnapshot, type TraceEvent, type TraceKind } from '@autoline/contracts';
+import { BellOff, CircleCheck, CircleX, ClipboardList, LogIn, OctagonX, Pause, Play, RotateCcw, Square, Eraser } from 'lucide-react';
+import { ALARMS, HEAD_LIST, tagN, type IoTag, type SimSnapshot, type TraceEvent, type TraceKind } from '@autoline/contracts';
 import { runtime } from '../runtime/runtime.ts';
-import { Bool, Btn, Field, Fields, ModeMark, Plate, Sev, StateMark, fmtTime, fmtVal } from '../ui/kit.tsx';
+import { openLogin } from '../runtime/dialogs.ts';
+import { Bool, Btn, Field, Fields, ModeMark, Plate, Sev, StateMark, fmtTime, fmtVal, pct } from '../ui/kit.tsx';
 
-function startBlocker(s: SimSnapshot): string | null {
-  if (s.machineState !== 'IDLE') return `machine is ${s.machineState}`;
-  if (s.mode !== 'AUTO') return 'MANUAL mode selected';
+/** UI hints only. The controller is authoritative and re-checks every command. */
+export function startBlocker(s: SimSnapshot): string | null {
+  if (!s.gmp.session) return 'log in first';
+  if (s.state !== 'IDLE') return s.state === 'STOPPED' || s.state === 'COMPLETE' ? 'press RESET first' : `machine is ${s.state}`;
+  if (s.mode !== 'PRODUCTION') return 'MAINTENANCE mode selected';
+  if (!s.batch) return 'no batch loaded: create one on the Batch page';
+  if (s.lineClearancePending) return 'line clearance not confirmed';
   const missing = Object.entries(s.permissives)
     .filter(([, v]) => !v)
-    .map(([k]) => k);
-  return missing.length ? `permissives missing: ${missing.join(', ')}` : null;
+    .map(([k]) => PERMISSIVE_LABEL[k] ?? k);
+  return missing.length ? `not ready: ${missing.join(', ')}` : null;
 }
 
-function resetBlocker(s: SimSnapshot): string | null {
-  if (s.machineState !== 'FAULT') return 'no latched fault';
-  const blocking = s.alarms.filter((a) => ALARMS[a.id].latching && (a.active || !a.acknowledged));
-  if (!blocking.length) return null;
-  return blocking.map((a) => `${a.id} ${a.active ? 'still active' : 'not acknowledged'}`).join('; ');
+export function resetBlocker(s: SimSnapshot): string | null {
+  if (!s.gmp.session) return 'log in first';
+  if (s.state === 'ABORTED') {
+    const b = s.alarms.filter((a) => ALARMS[a.id].action === 'ABORT' && (a.active || !a.acknowledged));
+    return b.length ? b.map((a) => `${a.id} ${a.active ? 'still active' : 'not acknowledged'}`).join('; ') : null;
+  }
+  if (s.state !== 'STOPPED' && s.state !== 'COMPLETE') return `RESET needs STOPPED or COMPLETE (now ${s.state})`;
+  if (s.lineClearancePending) return 'confirm line clearance first';
+  const b = s.alarms.filter((a) => ALARMS[a.id].latching && (a.active || !a.acknowledged));
+  return b.length ? b.map((a) => `${a.id} ${a.active ? 'still active' : 'not acknowledged'}`).join('; ') : null;
+}
+
+export const PERMISSIVE_LABEL: Record<string, string> = {
+  eStop: 'E-stop healthy',
+  doors: 'Guard doors closed',
+  air: 'Air pressure',
+  indexServo: 'Index servo ready',
+  pumps: 'Dosing pumps ready',
+  vision: 'Vision ready',
+  tank: 'Tank above low-low',
+  noAbortAlarm: 'No abort alarm',
+  noHoldAlarm: 'No hold alarm',
+  lineClear: 'Line clearance done',
+  batchLoaded: 'Batch loaded',
+  hmiSession: 'Operator logged in',
+  production: 'Production mode',
+};
+
+function stateHint(s: SimSnapshot): string {
+  switch (s.state) {
+    case 'STOPPED':
+      return s.lineClearancePending ? 'Line clearance required: remove every bottle, then confirm.' : 'Press RESET to home the machine.';
+    case 'RESETTING':
+      return 'Homing: index in position, nozzles and capper up, pushers home.';
+    case 'IDLE':
+      return startBlocker(s) ? `Not ready: ${startBlocker(s)}.` : 'Ready. Press START.';
+    case 'STARTING':
+      return 'Start-up checks (600 ms).';
+    case 'EXECUTE':
+      return `Producing at up to ${s.setpoints.cycleRateLimit} cycles/min (${s.setpoints.cycleRateLimit * 4} bottles/min).`;
+    case 'HOLDING':
+      return 'Finishing the current cycle before holding.';
+    case 'HELD':
+      return 'Held. Clear and acknowledge any hold alarm, then UNHOLD.';
+    case 'UNHOLDING':
+      return 'Resuming production.';
+    case 'SUSPENDED':
+      return 'Waiting for upstream or downstream. Resumes by itself.';
+    case 'COMPLETING':
+      return 'Batch target covered. Running out the bottles in the machine.';
+    case 'COMPLETE':
+      return 'Batch complete. Sign the batch record on the Batch page.';
+    case 'STOPPING':
+      return 'Finishing the current cycle, then stopping.';
+    case 'ABORTING':
+      return 'Outputs safe. Stopping all motion.';
+    case 'ABORTED':
+      return 'Fix the cause, acknowledge, then CLEAR.';
+    case 'CLEARING':
+      return 'Clearing to STOPPED.';
+  }
 }
 
 export function CommandPanel({ s }: { s: SimSnapshot }) {
@@ -26,26 +87,58 @@ export function CommandPanel({ s }: { s: SimSnapshot }) {
   const unacked = s.alarms.some((a) => !a.acknowledged);
   const inState = s.simulationTimeMs - s.stateEnteredMs;
   const estopActive = !s.inputs.DI_EStopHealthy;
+  const holding = s.state === 'HELD';
+  const aborted = s.state === 'ABORTED';
+  const holdBlock = !s.gmp.session ? 'log in first' : holding ? null : s.state === 'EXECUTE' || s.state === 'SUSPENDED' || s.state === 'UNHOLDING' ? null : `HOLD needs EXECUTE or SUSPENDED (now ${s.state})`;
+  const abortAlarm = s.alarms.find((a) => ALARMS[a.id].action === 'ABORT');
   return (
     <Plate title="Machine" aside={<ModeMark mode={s.mode} />} flush>
       <div className="state-block" aria-live="polite">
-        <StateMark state={s.machineState} big />
+        <StateMark state={s.state} big />
         <span className="mono" style={{ justifySelf: 'end', color: 'var(--label)' }}>
           {fmtTime(inState)}
         </span>
-        {s.faultReason ? (
-          <span style={{ gridColumn: '1 / -1', color: 'var(--fault)', fontWeight: 600, fontSize: 13 }}>{s.faultReason}</span>
+        {abortAlarm && (aborted || s.state === 'ABORTING') ? (
+          <span style={{ gridColumn: '1 / -1', color: 'var(--fault)', fontWeight: 600, fontSize: 13 }}>
+            {abortAlarm.id} {ALARMS[abortAlarm.id].title}
+          </span>
         ) : (
-          <span style={{ gridColumn: '1 / -1', color: 'var(--label)', fontSize: 12.5 }}>{stateHint(s)}</span>
+          <span style={{ gridColumn: '1 / -1', color: 'var(--label)', fontSize: 12.5 }} data-testid="state-hint">
+            {stateHint(s)}
+          </span>
         )}
       </div>
       <div className="plate-body">
+        {!s.gmp.session ? (
+          <div className="reason err" style={{ marginBottom: 8 }}>
+            <LogIn size={13} aria-hidden /> No operator logged in. STOP still works.{' '}
+            <button type="button" className="btn sm" onClick={openLogin} data-testid="rail-login">
+              Log in
+            </button>
+          </div>
+        ) : null}
         <div className="cmd-grid">
           <Btn label="Start" variant="start" size="big" icon={<Play size={17} aria-hidden />} onClick={() => runtime.send({ type: 'START' })} disabledReason={startBlocker(s)} testId="cmd-start" keyHint="F2" />
           <Btn label="Stop" variant="stop" size="big" icon={<Square size={15} aria-hidden />} onClick={() => runtime.send({ type: 'STOP' })} testId="cmd-stop" keyHint="F3" />
           <div className="cmd-sep" />
-          <Btn label="Acknowledge" icon={<BellOff size={15} aria-hidden />} onClick={() => runtime.send({ type: 'ACKNOWLEDGE_ALARM' })} disabledReason={unacked ? null : 'no unacknowledged alarms'} testId="cmd-ack" keyHint="F4" />
-          <Btn label="Reset" icon={<RotateCcw size={15} aria-hidden />} onClick={() => runtime.send({ type: 'RESET' })} disabledReason={resetBlocker(s)} testId="cmd-reset" keyHint="F5" />
+          <Btn
+            label={holding ? 'Unhold' : 'Hold'}
+            icon={holding ? <Play size={15} aria-hidden /> : <Pause size={15} aria-hidden />}
+            onClick={() => runtime.send({ type: holding ? 'UNHOLD' : 'HOLD' })}
+            disabledReason={holdBlock}
+            testId="cmd-hold"
+          />
+          <Btn label="Acknowledge" icon={<BellOff size={15} aria-hidden />} onClick={() => runtime.send({ type: 'ACKNOWLEDGE_ALARM' })} disabledReason={!s.gmp.session ? 'log in first' : unacked ? null : 'no unacknowledged alarms'} testId="cmd-ack" keyHint="F4" />
+          <Btn
+            label={aborted ? 'Clear' : 'Reset'}
+            icon={aborted ? <Eraser size={15} aria-hidden /> : <RotateCcw size={15} aria-hidden />}
+            onClick={() => runtime.send({ type: aborted ? 'CLEAR' : 'RESET' })}
+            disabledReason={resetBlocker(s)}
+            testId="cmd-reset"
+            keyHint="F5"
+            className="full"
+          />
+          {s.lineClearancePending && (s.state === 'STOPPED' || aborted) ? <LineClearance s={s} /> : null}
           <div className="cmd-sep" />
           <Btn
             label={estopActive ? 'Release sim E-stop' : 'Sim E-stop'}
@@ -56,9 +149,7 @@ export function CommandPanel({ s }: { s: SimSnapshot }) {
             testId="cmd-estop"
           />
         </div>
-        <p style={{ fontSize: 11.5, color: 'var(--label)', margin: '6px 0 0' }}>
-          Simulated E-stop feedback only. Not safety-rated. A real machine needs hard-wired E-stop circuits.
-        </p>
+        <p style={{ fontSize: 11.5, color: 'var(--label)', margin: '6px 0 0' }}>Simulated E-stop status only. Not safety-rated. The safety function belongs to a separate safety system.</p>
         {r ? (
           <div className={`reason ${r.accepted ? 'ok' : 'err'}`} role="status" data-testid="cmd-result">
             {r.accepted ? <CircleCheck size={13} aria-hidden /> : <CircleX size={13} aria-hidden />} <b>{r.type}</b> {r.accepted ? 'accepted' : 'rejected'}
@@ -70,27 +161,19 @@ export function CommandPanel({ s }: { s: SimSnapshot }) {
   );
 }
 
-function stateHint(s: SimSnapshot): string {
-  switch (s.machineState) {
-    case 'IDLE':
-      return s.mode === 'MANUAL' ? 'Manual mode: jog actuators on the Manual page.' : startBlocker(s) ? `Not ready: ${startBlocker(s)}` : 'Ready. Press START.';
-    case 'PRECHECK':
-      return 'Verifying drive, air and diverter home positions.';
-    case 'RUNNING':
-      return `Sorting at ${s.config.speedSetpoint.toFixed(2)} m/s.`;
-    case 'STOPPING':
-      return 'Feeder off. Belt decelerating to standstill.';
-    case 'FAULT':
-      return 'Outputs at safe defaults.';
-  }
-}
-
-export function ModePanel({ s }: { s: SimSnapshot }) {
-  const blocker = s.machineState !== 'IDLE' ? `mode change only in IDLE (machine is ${s.machineState})` : null;
+function LineClearance({ s }: { s: SimSnapshot }) {
+  const occupied = s.plant.bottlesInMachine;
   return (
-    <div className="btn-row" role="group" aria-label="Operating mode">
-      <Btn label="Auto" size="sm" variant={s.mode === 'AUTO' ? 'primary' : ''} icon={<Cog size={13} aria-hidden />} onClick={() => runtime.send({ type: 'SET_AUTO' })} disabledReason={s.mode === 'AUTO' ? 'already AUTO' : blocker} />
-      <Btn label="Manual" size="sm" variant={s.mode === 'MANUAL' ? 'primary' : ''} icon={<Hand size={13} aria-hidden />} onClick={() => runtime.send({ type: 'SET_MANUAL' })} disabledReason={s.mode === 'MANUAL' ? 'already MANUAL' : blocker} testId="mode-manual" />
+    <div className="full" style={{ display: 'grid', gap: 6, gridColumn: '1 / -1' }} data-testid="line-clearance">
+      <Btn label={`Remove bottles (${occupied})`} size="sm" onClick={() => runtime.send({ type: 'REMOVE_BOTTLES' })} disabledReason={occupied === 0 ? 'machine already empty' : null} testId="remove-bottles" />
+      <Btn
+        label="Confirm line clearance"
+        size="sm"
+        variant="primary"
+        onClick={() => runtime.send({ type: 'CONFIRM_LINE_CLEARANCE' })}
+        disabledReason={!s.gmp.session ? 'log in first' : occupied > 0 ? 'bottles still in the machine' : null}
+        testId="confirm-clearance"
+      />
     </div>
   );
 }
@@ -104,7 +187,7 @@ export function PermissivesPanel({ s }: { s: SimSnapshot }) {
         {entries.map(([k, v]) => (
           <li key={k} className={v ? '' : 'bad'}>
             {v ? <CircleCheck size={13} color="var(--run)" aria-hidden /> : <CircleX size={13} aria-hidden />}
-            {k}
+            {PERMISSIVE_LABEL[k] ?? k}
             <span className="sr-only">{v ? 'healthy' : 'not healthy'}</span>
           </li>
         ))}
@@ -113,34 +196,68 @@ export function PermissivesPanel({ s }: { s: SimSnapshot }) {
   );
 }
 
-export function throughput(s: SimSnapshot): number {
-  const done = s.counters.acceptedA + s.counters.acceptedB + s.counters.rejected;
-  return s.uptimeMs > 5000 ? (done / s.uptimeMs) * 60_000 : 0;
+export function outputRate(s: SimSnapshot): number {
+  const run = s.oee.runMs;
+  return run > 5000 ? ((s.counters.good + s.counters.rejected) / run) * 60_000 : 0;
 }
 
-export function CountersPanel({ s }: { s: SimSnapshot }) {
+export function BatchPanel({ s, onOpenBatch }: { s: SimSnapshot; onOpenBatch?: () => void }) {
+  const b = s.gmp.batch;
   const k = s.counters;
-  const done = k.acceptedA + k.acceptedB + k.rejected;
-  const t = s.config.targetCount;
+  const t = b?.target ?? 0;
+  const live = b?.status === 'IN_PROGRESS';
+  const good = live ? k.good : (b?.counters.good ?? 0);
   return (
-    <Plate title="Production" aside={<span className="mono">{throughput(s).toFixed(1)} /min</span>} flush>
-      <Fields cols={3}>
-        <Field k="Lane A" v={<span data-testid="count-a">{k.acceptedA}</span>} big />
-        <Field k="Lane B" v={<span data-testid="count-b">{k.acceptedB}</span>} big />
-        <Field k="Reject" v={<span data-testid="count-rej">{k.rejected}</span>} big />
-        <Field k="Entered" v={k.entered} />
-        <Field k="In flight" v={s.tracking.length} />
-        <Field k="Rerouted" v={k.rerouted} />
-      </Fields>
-      <div className="plate-body" style={{ paddingTop: 8 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--label)', marginBottom: 4 }}>
-          <span>Batch target</span>
-          <span className="mono">{t > 0 ? `${done} / ${t}` : `${done} · no target`}</span>
+    <Plate
+      title="Batch"
+      aside={
+        onOpenBatch ? (
+          <button className="btn sm ghost" type="button" onClick={onOpenBatch}>
+            <ClipboardList size={13} aria-hidden /> Batch record
+          </button>
+        ) : undefined
+      }
+      flush
+    >
+      {!b ? (
+        <div className="empty">
+          <strong>No batch</strong>
+          Create a batch to select a recipe and enable START.
         </div>
-        <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={t || 1} aria-valuenow={Math.min(done, t || 0)} aria-label="Batch progress">
-          <i style={{ width: t > 0 ? `${Math.min(100, (done / t) * 100)}%` : '0%' }} />
-        </div>
-      </div>
+      ) : (
+        <>
+          <div className="plate-body" style={{ paddingBottom: 0 }}>
+            <div className="batch-id">
+              <b className="mono" data-testid="batch-no">
+                {b.batchNo}
+              </b>
+              <span className={`state ${b.status === 'IN_PROGRESS' ? 't-run' : b.status === 'RELEASED' ? 't-idle' : 't-warn'}`} data-testid="batch-status">
+                {b.status.replace('_', ' ')}
+              </span>
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>
+              {b.recipeId} · {b.product} · {b.presentation}
+            </div>
+          </div>
+          <Fields cols={3}>
+            <Field k="Good" v={<span data-testid="count-good">{good}</span>} big />
+            <Field k="Rejected" v={<span data-testid="count-rej">{live ? k.rejected : b.counters.rejected}</span>} big />
+            <Field k="In machine" v={live ? s.plant.bottlesInMachine : 0} big />
+            <Field k="Rate" v={outputRate(s).toFixed(0)} u="/min" />
+            <Field k="Yield" v={good + k.rejected > 0 ? pct(good / (good + (live ? k.rejected : b.counters.rejected))) : '—'} />
+            <Field k="OEE" v={live ? pct(s.oee.oee) : pct(b.oee.oee)} />
+          </Fields>
+          <div className="plate-body" style={{ paddingTop: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--label)', marginBottom: 4 }}>
+              <span>Target</span>
+              <span className="mono">{t > 0 ? `${good} / ${t}` : `${good} · no target`}</span>
+            </div>
+            <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={t || 1} aria-valuenow={Math.min(good, t || 0)} aria-label="Batch progress">
+              <i style={{ width: t > 0 ? `${Math.min(100, (good / t) * 100)}%` : '0%' }} />
+            </div>
+          </div>
+        </>
+      )}
     </Plate>
   );
 }
@@ -180,13 +297,16 @@ export function ActiveAlarms({ s, compact, onOpen }: { s: SimSnapshot; compact?:
                   {fmtTime(a.raisedAtMs)}
                 </span>
                 <span className="meta">
-                  {a.active ? 'ACTIVE' : 'CLEARED'} · {a.acknowledged ? 'ACKED' : 'UNACKED'}
-                  {d.latching ? ' · latched' : ''} · {a.detail}
+                  {a.active ? 'ACTIVE' : 'CLEARED'} · {a.acknowledged ? 'ACKED' : 'UNACKED'} · {d.action === 'NONE' ? 'info' : d.action.toLowerCase()} · {a.detail}
                 </span>
               </div>
             );
           })}
-          {compact && s.alarms.length > 4 ? <div className="empty" style={{ padding: 8 }}>+{s.alarms.length - 4} more in the Alarm centre</div> : null}
+          {compact && s.alarms.length > 4 ? (
+            <div className="empty" style={{ padding: 8 }}>
+              +{s.alarms.length - 4} more in the Alarm centre
+            </div>
+          ) : null}
         </div>
       )}
     </Plate>
@@ -196,8 +316,8 @@ export function ActiveAlarms({ s, compact, onOpen }: { s: SimSnapshot; compact?:
 const KIND_FILTERS: Array<{ id: string; label: string; kinds: TraceKind[] | null }> = [
   { id: 'all', label: 'All', kinds: null },
   { id: 'ops', label: 'State + alarms', kinds: ['STATE', 'ALARM', 'ACK', 'REJECTED', 'MODE', 'FAULT'] },
-  { id: 'prod', label: 'Tracking', kinds: ['TRACK', 'COUNT', 'PLANT'] },
-  { id: 'cmd', label: 'Commands', kinds: ['COMMAND', 'CONFIG', 'REJECTED'] },
+  { id: 'prod', label: 'Production', kinds: ['CYCLE', 'COUNT', 'REJECT', 'WEIGHT', 'BATCH', 'PLANT'] },
+  { id: 'cmd', label: 'Commands', kinds: ['COMMAND', 'CONFIG', 'REJECTED', 'GMP'] },
 ];
 
 export function EventTrace({ events, height }: { events: TraceEvent[]; height?: number }) {
@@ -246,22 +366,18 @@ export function EventTrace({ events, height }: { events: TraceEvent[]; height?: 
 }
 
 const QUICK: IoTag[] = [
-  'DI_PE_Entry',
-  'DI_PE_Classify',
-  'DI_DivA_Home',
-  'DI_DivA_Extended',
-  'DI_DivB_Home',
-  'DI_DivB_Extended',
-  'DI_PE_ExitA',
-  'DI_PE_ExitB',
-  'DI_PE_Reject',
-  'DI_DriveReady',
-  'DO_ConveyorRun',
-  'DO_FeederEnable',
-  'DO_DivA_Extend',
-  'DO_DivB_Extend',
-  'AO_SpeedRef',
-  'AI_ActualSpeed',
+  'DI_IndexInPosition',
+  'DO_IndexStart',
+  'DI_NozzleBeamDown',
+  'DO_NozzleDive',
+  'DI_CapperDown',
+  'DO_CapperSpin',
+  ...HEAD_LIST.map((h) => tagN('DI_BottlePresent', h)),
+  ...HEAD_LIST.map((h) => tagN('AI_Gross', h)),
+  'DI_RejectConfirm',
+  'DI_OutfeedCount',
+  'AI_TankLevel',
+  'DO_TankInletValve',
 ];
 
 export function IoQuick({ s }: { s: SimSnapshot }) {
@@ -269,7 +385,7 @@ export function IoQuick({ s }: { s: SimSnapshot }) {
     <>
       <header className="plate-head">
         <h2>I/O monitor</h2>
-        <span className="aside mono">enc {s.inputs.AI_EncoderPulses}</span>
+        <span className="aside mono">step {s.step}</span>
       </header>
       <div className="dock-scroll">
         <div className="io-quick">

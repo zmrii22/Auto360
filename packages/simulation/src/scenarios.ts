@@ -1,6 +1,5 @@
-/** Seeded scenario presets (LOAD_SCENARIO). Scripts run at fixed sim times, so they are deterministic. */
-import type { CommandBody, MachineConfig } from '@autoline/contracts';
-import type { ClassMix } from '@autoline/mechanics';
+/** Seeded demo scenarios. Scripts run at fixed sim times, so they are deterministic. */
+import type { CommandBody, Setpoints } from '@autoline/contracts';
 
 export interface ScenarioStep {
   atMs: number;
@@ -13,55 +12,63 @@ export interface Scenario {
   name: string;
   description: string;
   seed: number;
-  config?: Partial<MachineConfig>;
-  classMix?: ClassMix;
+  setpoints?: Partial<Setpoints>;
   script: ScenarioStep[];
+}
+
+/** Log in, create a batch, reset and start: the common opening of most scenarios. */
+function opening(batchNo: string, recipeId: 'R-100' | 'R-200' | 'R-300', target: number): ScenarioStep[] {
+  return [
+    { atMs: 100, command: { type: 'LOGIN', username: 'op1', password: 'op1234' }, note: 'Operator op1 logs in' },
+    { atMs: 200, command: { type: 'CREATE_BATCH', batchNo, recipeId, target }, note: `Batch ${batchNo} created` },
+    { atMs: 300, command: { type: 'RESET' }, note: 'RESET' },
+    { atMs: 1200, command: { type: 'START' }, note: 'START' },
+  ];
 }
 
 export const SCENARIOS: readonly Scenario[] = [
   {
     id: 'free-run',
     name: 'Free run (operator controlled)',
-    description: 'Mixed product stream, seed 360. No scripted events. Operate the machine from the HMI.',
+    description: 'Machine in STOPPED with no batch. Log in, create a batch, reset and start from the HMI.',
     seed: 360,
     script: [],
   },
   {
-    id: 'mixed-batch-50',
-    name: 'Mixed batch of 50',
-    description: 'Auto-starts a 50-unit batch at 0.55 m/s and stops on batch completion.',
-    seed: 5050,
-    config: { targetCount: 50, speedSetpoint: 0.55, feedIntervalMs: 1400 },
-    script: [{ atMs: 500, command: { type: 'START' }, note: 'Operator presses START' }],
+    id: 'batch-200',
+    name: 'Paracetamol batch of 200',
+    description: 'R-100 60 mL, target 200 bottles. Runs to COMPLETE; then sign the batch record.',
+    seed: 2026,
+    script: opening('PCM-26-0142', 'R-100', 200),
   },
   {
-    id: 'jam-recovery',
-    name: 'Jam and recovery',
-    description: 'Production starts, a product wedges at 12 s, and the jam is detected. Recover it manually: clear the jam, acknowledge, RESET, START.',
-    seed: 707,
-    script: [
-      { atMs: 500, command: { type: 'START' }, note: 'START' },
-      { atMs: 12_000, command: { type: 'INJECT_FAULT', fault: 'JAM' }, note: 'Product wedges on main belt' },
-    ],
+    id: 'nozzle-drift',
+    name: 'Nozzle 3 drift and weight control',
+    description: 'Nozzle 3 starts under-dosing by 4 % at 15 s. Watch the check-weigher reject and weight control correct it.',
+    seed: 303,
+    script: [...opening('CSY-26-0077', 'R-200', 0), { atMs: 15_000, command: { type: 'INJECT_FAULT', fault: 'NOZZLE_DRIFT' }, note: 'Nozzle 3 drifts −4 %' }],
   },
   {
-    id: 'drive-trip',
-    name: 'Drive trip while running',
-    description: 'VFD trips at 10 s. All motion outputs drop to safe defaults and the fault latches.',
+    id: 'reject-fail',
+    name: 'Reject pusher stuck',
+    description: 'A cap fault creates a reject while the pusher is stuck. Reject verification fails and the line aborts.',
     seed: 808,
     script: [
-      { atMs: 500, command: { type: 'START' }, note: 'START' },
-      { atMs: 10_000, command: { type: 'INJECT_FAULT', fault: 'DRIVE_FAULT' }, note: 'Drive trips' },
+      ...opening('PCM-26-0143', 'R-100', 0),
+      { atMs: 10_000, command: { type: 'INJECT_FAULT', fault: 'REJECT_PUSHER_STUCK' }, note: 'Pushers stick' },
+      { atMs: 10_100, command: { type: 'INJECT_FAULT', fault: 'CAP_MISSING' }, note: 'Next capping misses a cap' },
     ],
   },
   {
-    id: 'lane-full-reroute',
-    name: 'Lane A fills (reroute rule)',
-    description: 'Bin A capacity 4. When A fills, A products reroute to reject until the bin is emptied.',
-    seed: 909,
-    config: { laneCapacityA: 4, laneFullRule: 'REROUTE_TO_REJECT' },
-    classMix: { A: 0.7, B: 0.2, UNKNOWN: 0.1 },
-    script: [{ atMs: 500, command: { type: 'START' }, note: 'START' }],
+    id: 'starved',
+    name: 'Infeed starved, then recovers',
+    description: 'Bottle supply stops at 12 s and returns at 30 s. The line suspends and resumes on its own.',
+    seed: 1414,
+    script: [
+      ...opening('ORS-26-0009', 'R-300', 0),
+      { atMs: 12_000, command: { type: 'INJECT_FAULT', fault: 'INFEED_STARVED' }, note: 'Upstream stops' },
+      { atMs: 30_000, command: { type: 'CLEAR_FAULT', fault: 'INFEED_STARVED' }, note: 'Upstream restarts' },
+    ],
   },
 ];
 

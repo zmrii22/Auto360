@@ -1,33 +1,73 @@
 tag,signal_class,iec_type,meaning,default,unit,simulated_source,physical_address,hardware_validated
 DI_StartPB,DI,BOOL,Start pushbutton,FALSE,,Operator panel (simulated),,NO
-DI_StopPB,DI,BOOL,Normal stop pushbutton,FALSE,,Operator panel (simulated),,NO
+DI_StopPB,DI,BOOL,Stop pushbutton,FALSE,,Operator panel (simulated),,NO
 DI_ResetPB,DI,BOOL,Reset pushbutton,FALSE,,Operator panel (simulated),,NO
-DI_GuardHealthy,DI,BOOL,Simulated guard/safety system status,TRUE,,Guard door model,,NO
-DI_EStopHealthy,DI,BOOL,Simulated E-stop status feedback (not safety-rated),TRUE,,E-stop model,,NO
-DI_AirHealthy,DI,BOOL,Air pressure above threshold,TRUE,,Pneumatic unit model,,NO
-DI_DriveReady,DI,BOOL,VFD ready,TRUE,,Drive model,,NO
-DI_DriveFault,DI,BOOL,VFD fault,FALSE,,Drive model,,NO
-DI_PE_Entry,DI,BOOL,Entry photoeye (x=0.60 m),FALSE,,Beam vs product geometry,,NO
-DI_PE_Classify,DI,BOOL,Classifier photoeye (x=1.25 m),FALSE,,Beam vs product geometry,,NO
-DI_ClassA,DI,BOOL,Classifier: type A bit,FALSE,,Vision classifier model,,NO
-DI_ClassB,DI,BOOL,Classifier: type B bit,FALSE,,Vision classifier model,,NO
-DI_PE_ExitA,DI,BOOL,Lane A exit confirmation,FALSE,,Lane A beam,,NO
-DI_PE_ExitB,DI,BOOL,Lane B exit confirmation,FALSE,,Lane B beam,,NO
-DI_PE_Reject,DI,BOOL,Reject exit confirmation (x=4.80 m),FALSE,,Reject beam,,NO
-DI_DivA_Home,DI,BOOL,Diverter A cylinder home,TRUE,,Cylinder A reed switch model,,NO
-DI_DivA_Extended,DI,BOOL,Diverter A cylinder extended,FALSE,,Cylinder A reed switch model,,NO
-DI_DivB_Home,DI,BOOL,Diverter B cylinder home,TRUE,,Cylinder B reed switch model,,NO
-DI_DivB_Extended,DI,BOOL,Diverter B cylinder extended,FALSE,,Cylinder B reed switch model,,NO
-DI_LaneA_Full,DI,BOOL,Lane A bin full,FALSE,,Bin A level model,,NO
-DI_LaneB_Full,DI,BOOL,Lane B bin full,FALSE,,Bin B level model,,NO
-AI_ActualSpeed,AI,REAL,Measured belt speed,0,m/s,Drive model ramp,,NO
-AI_EncoderPulses,AI,DINT,Accumulated belt encoder pulses (1000 / m),0,pulses,Belt encoder model,,NO
-DO_ConveyorRun,DO,BOOL,Drive run command,FALSE,,Virtual controller,,NO
-DO_FeederEnable,DO,BOOL,Feeder enable,FALSE,,Virtual controller,,NO
-DO_DivA_Extend,DO,BOOL,Diverter A extend solenoid,FALSE,,Virtual controller,,NO
-DO_DivB_Extend,DO,BOOL,Diverter B extend solenoid,FALSE,,Virtual controller,,NO
-DO_LampGreen,DO,BOOL,Beacon green — running,FALSE,,Virtual controller,,NO
-DO_LampAmber,DO,BOOL,Beacon amber — ready / transitional,FALSE,,Virtual controller,,NO
-DO_LampRed,DO,BOOL,Beacon red — fault,FALSE,,Virtual controller,,NO
-DO_Buzzer,DO,BOOL,Audible alert (unacknowledged alarm),FALSE,,Virtual controller,,NO
-AO_SpeedRef,AO,REAL,Drive speed reference,0,m/s,Virtual controller,,NO
+DI_EStopHealthy,DI,BOOL,E-stop status feedback from separate safety system (not safety-rated here),TRUE,,E-stop model,,NO
+DI_DoorsClosed,DI,BOOL,All guard doors closed (status feedback from safety system),TRUE,,Guard door model,,NO
+DI_AirHealthy,DI,BOOL,Compressed air above threshold,TRUE,,Pneumatic supply model,,NO
+DI_IndexServoReady,DI,BOOL,Index servo drive ready,TRUE,,Index servo model,,NO
+DI_IndexServoFault,DI,BOOL,Index servo drive fault,FALSE,,Index servo model,,NO
+DI_IndexInPosition,DI,BOOL,Index axis in position (move complete),TRUE,,Index servo model,,NO
+DI_NozzleBeamUp,DI,BOOL,Filling nozzle beam at top,TRUE,,Nozzle beam model,,NO
+DI_NozzleBeamDown,DI,BOOL,Filling nozzle beam at dive depth,FALSE,,Nozzle beam model,,NO
+DI_PumpReady,DI,BOOL,All servo piston pumps ready,TRUE,,Pump drive model,,NO
+DI_PumpBusy_1,DI,BOOL,Pump 1 dosing in progress,FALSE,,Pump 1 model,,NO
+DI_PumpBusy_2,DI,BOOL,Pump 2 dosing in progress,FALSE,,Pump 2 model,,NO
+DI_PumpBusy_3,DI,BOOL,Pump 3 dosing in progress,FALSE,,Pump 3 model,,NO
+DI_PumpBusy_4,DI,BOOL,Pump 4 dosing in progress,FALSE,,Pump 4 model,,NO
+DI_CapperUp,DI,BOOL,Capping head at top,TRUE,,Capper model,,NO
+DI_CapperDown,DI,BOOL,Capping head down on bottles,FALSE,,Capper model,,NO
+DI_CapChuteOK,DI,BOOL,Cap chute above minimum level,TRUE,,Cap feeder model,,NO
+DI_InfeedBottlesOK,DI,BOOL,Infeed accumulation has enough bottles for an index,TRUE,,Infeed model,,NO
+DI_BottlePresent_1,DI,BOOL,Bottle present at infeed slot 1,FALSE,,Infeed sensors,,NO
+DI_BottlePresent_2,DI,BOOL,Bottle present at infeed slot 2,FALSE,,Infeed sensors,,NO
+DI_BottlePresent_3,DI,BOOL,Bottle present at infeed slot 3,FALSE,,Infeed sensors,,NO
+DI_BottlePresent_4,DI,BOOL,Bottle present at infeed slot 4,FALSE,,Infeed sensors,,NO
+DI_BottleDown,DI,BOOL,Toppled bottle detected at infeed,FALSE,,Infeed topple sensor,,NO
+DI_TankLow,DI,BOOL,Product buffer tank below low level (20 %),FALSE,,Tank level switch,,NO
+DI_TankLowLow,DI,BOOL,Product buffer tank below low-low level (5 %),FALSE,,Tank level switch,,NO
+DI_VisionReady,DI,BOOL,Vision system ready,TRUE,,Vision model,,NO
+DI_VisCapOK_1,DI,BOOL,Vision: cap present and straight on slot 1,FALSE,,Vision model,,NO
+DI_VisCapOK_2,DI,BOOL,Vision: cap present and straight on slot 2,FALSE,,Vision model,,NO
+DI_VisCapOK_3,DI,BOOL,Vision: cap present and straight on slot 3,FALSE,,Vision model,,NO
+DI_VisCapOK_4,DI,BOOL,Vision: cap present and straight on slot 4,FALSE,,Vision model,,NO
+DI_RejectPushersHome,DI,BOOL,All reject pushers retracted,TRUE,,Reject pusher model,,NO
+DI_RejectConfirm,DI,BOOL,Reject chute photoeye (one pulse per rejected bottle),FALSE,,Reject chute model,,NO
+DI_OutfeedCount,DI,BOOL,Outfeed photoeye (one pulse per good bottle),FALSE,,Outfeed model,,NO
+DI_OutfeedFull,DI,BOOL,Outfeed table full / blocked,FALSE,,Outfeed model,,NO
+AI_TareIn_1,AI,REAL,Tare-in load cell 1 (empty bottle),0,g,Load cell TI1 model,,NO
+AI_TareIn_2,AI,REAL,Tare-in load cell 2 (empty bottle),0,g,Load cell TI2 model,,NO
+AI_TareIn_3,AI,REAL,Tare-in load cell 3 (empty bottle),0,g,Load cell TI3 model,,NO
+AI_TareIn_4,AI,REAL,Tare-in load cell 4 (empty bottle),0,g,Load cell TI4 model,,NO
+AI_Gross_1,AI,REAL,"Tare-out load cell 1 (filled, capped bottle)",0,g,Load cell TO1 model,,NO
+AI_Gross_2,AI,REAL,"Tare-out load cell 2 (filled, capped bottle)",0,g,Load cell TO2 model,,NO
+AI_Gross_3,AI,REAL,"Tare-out load cell 3 (filled, capped bottle)",0,g,Load cell TO3 model,,NO
+AI_Gross_4,AI,REAL,"Tare-out load cell 4 (filled, capped bottle)",0,g,Load cell TO4 model,,NO
+AI_CapTorque_1,AI,REAL,Capping spindle 1 final torque,0,N·cm,Spindle 1 model,,NO
+AI_CapTorque_2,AI,REAL,Capping spindle 2 final torque,0,N·cm,Spindle 2 model,,NO
+AI_CapTorque_3,AI,REAL,Capping spindle 3 final torque,0,N·cm,Spindle 3 model,,NO
+AI_CapTorque_4,AI,REAL,Capping spindle 4 final torque,0,N·cm,Spindle 4 model,,NO
+AI_TankLevel,AI,REAL,Product buffer tank level,75,%,Tank model,,NO
+DO_IndexStart,DO,BOOL,Index servo: start one index move,FALSE,,Virtual controller,,NO
+DO_NozzleDive,DO,BOOL,Nozzle beam: dive into bottles,FALSE,,Virtual controller,,NO
+DO_PumpDose_1,DO,BOOL,Pump 1: start dose,FALSE,,Virtual controller,,NO
+DO_PumpDose_2,DO,BOOL,Pump 2: start dose,FALSE,,Virtual controller,,NO
+DO_PumpDose_3,DO,BOOL,Pump 3: start dose,FALSE,,Virtual controller,,NO
+DO_PumpDose_4,DO,BOOL,Pump 4: start dose,FALSE,,Virtual controller,,NO
+AO_PumpVolume_1,AO,REAL,Pump 1: dose volume setpoint (incl. weight correction),0,mL,Virtual controller,,NO
+AO_PumpVolume_2,AO,REAL,Pump 2: dose volume setpoint (incl. weight correction),0,mL,Virtual controller,,NO
+AO_PumpVolume_3,AO,REAL,Pump 3: dose volume setpoint (incl. weight correction),0,mL,Virtual controller,,NO
+AO_PumpVolume_4,AO,REAL,Pump 4: dose volume setpoint (incl. weight correction),0,mL,Virtual controller,,NO
+DO_CapperDown,DO,BOOL,Capping head: lower onto bottles,FALSE,,Virtual controller,,NO
+DO_CapperSpin,DO,BOOL,Capping spindles: tighten,FALSE,,Virtual controller,,NO
+DO_RejectPush_1,DO,BOOL,Reject pusher 1: extend,FALSE,,Virtual controller,,NO
+DO_RejectPush_2,DO,BOOL,Reject pusher 2: extend,FALSE,,Virtual controller,,NO
+DO_RejectPush_3,DO,BOOL,Reject pusher 3: extend,FALSE,,Virtual controller,,NO
+DO_RejectPush_4,DO,BOOL,Reject pusher 4: extend,FALSE,,Virtual controller,,NO
+DO_InfeedEnable,DO,BOOL,Infeed: release bottles into the machine,FALSE,,Virtual controller,,NO
+DO_OutfeedRun,DO,BOOL,Outfeed table conveyor run,FALSE,,Virtual controller,,NO
+DO_TankInletValve,DO,BOOL,Product tank inlet valve open,FALSE,,Virtual controller,,NO
+DO_LampGreen,DO,BOOL,Stack light green,FALSE,,Virtual controller,,NO
+DO_LampAmber,DO,BOOL,Stack light amber,FALSE,,Virtual controller,,NO
+DO_LampRed,DO,BOOL,Stack light red,FALSE,,Virtual controller,,NO
+DO_Buzzer,DO,BOOL,Alarm horn,FALSE,,Virtual controller,,NO

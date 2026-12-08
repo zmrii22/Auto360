@@ -1,85 +1,101 @@
 /**
- * Command schema (spec §12.2). Every command carries an ID, origin and
- * issue time; validation is explicit and never throws.
+ * Command schema. Three layers:
+ *   machine  → routed to the virtual controller (after a role check)
+ *   gmp      → handled by the SCADA-like GMP layer (login, batches, e-signatures)
+ *   plant    → act on the simulated machine itself (fault injection, line clearance)
+ * Validation is structural only and never throws; range checks belong to
+ * the controller so out-of-range values raise ALM-020 and are audited.
  */
-import type { LaneFullRule } from './config.ts';
+import { RECIPE_IDS, SETPOINT_KEYS, type RecipeId, type SetpointKey } from './config.ts';
+import type { Head } from './layout.ts';
 
 export type CommandOrigin = 'HMI' | 'FAT' | 'SCENARIO' | 'TEST' | 'REPLAY';
 
-export type FaultKind =
-  | 'JAM'
-  | 'DRIVE_FAULT'
-  | 'LOW_AIR'
-  | 'GUARD_OPEN'
-  | 'ESTOP'
-  | 'STUCK_ENTRY_SENSOR'
-  | 'DIVERTER_A_TIMEOUT'
-  | 'DIVERTER_B_TIMEOUT'
-  | 'LANE_A_FULL'
-  | 'LANE_B_FULL'
-  | 'BRIDGE_TIMEOUT'
-  | 'EXIT_A_CHATTER'
-  | 'AMBIGUOUS_NEXT';
-
-export const FAULT_KINDS: readonly FaultKind[] = [
-  'JAM',
-  'DRIVE_FAULT',
-  'LOW_AIR',
-  'GUARD_OPEN',
+export const FAULT_KINDS = [
   'ESTOP',
-  'STUCK_ENTRY_SENSOR',
-  'DIVERTER_A_TIMEOUT',
-  'DIVERTER_B_TIMEOUT',
-  'LANE_A_FULL',
-  'LANE_B_FULL',
-  'BRIDGE_TIMEOUT',
-  'EXIT_A_CHATTER',
-  'AMBIGUOUS_NEXT',
-];
+  'DOOR_OPEN',
+  'AIR_LOW',
+  'INDEX_SERVO_FAULT',
+  'INDEX_JAM',
+  'NOZZLE_STUCK',
+  'CAPPER_STUCK',
+  'PUMP_FAULT',
+  'LOADCELL_FAULT',
+  'VISION_FAULT',
+  'REJECT_PUSHER_STUCK',
+  'NOZZLE_DRIFT',
+  'BAD_TARE',
+  'CAP_MISSING',
+  'CAP_SLANT',
+  'INFEED_STARVED',
+  'OUTFEED_BLOCKED',
+  'CAP_CHUTE_EMPTY',
+  'TANK_SUPPLY_FAIL',
+  'BOTTLE_DOWN',
+] as const;
+export type FaultKind = (typeof FAULT_KINDS)[number];
 
-export const FAULT_LABELS: Record<FaultKind, { label: string; detail: string; expectAlarm: string }> = {
-  JAM: { label: 'Conveyor jam', detail: 'Wedge the lead product; the belt stalls.', expectAlarm: 'ALM-005' },
-  DRIVE_FAULT: { label: 'Drive fault', detail: 'VFD trips: fault TRUE, ready FALSE.', expectAlarm: 'ALM-003' },
-  LOW_AIR: { label: 'Low air', detail: 'Supply pressure drops below threshold.', expectAlarm: 'ALM-004' },
-  GUARD_OPEN: { label: 'Guard feedback lost', detail: 'Guard door opened or interlock feedback lost.', expectAlarm: 'ALM-002' },
-  ESTOP: { label: 'E-stop feedback lost', detail: 'Simulated E-stop operated (not safety-rated).', expectAlarm: 'ALM-001' },
-  STUCK_ENTRY_SENSOR: { label: 'Stuck entry sensor', detail: 'DI_PE_Entry stuck TRUE.', expectAlarm: 'ALM-006' },
-  DIVERTER_A_TIMEOUT: { label: 'Diverter A feedback', detail: 'Cylinder A extended switch never makes.', expectAlarm: 'ALM-007' },
-  DIVERTER_B_TIMEOUT: { label: 'Diverter B feedback', detail: 'Cylinder B extended switch never makes.', expectAlarm: 'ALM-007' },
-  LANE_A_FULL: { label: 'Bin A full', detail: 'Fill bin A to capacity.', expectAlarm: 'ALM-008' },
-  LANE_B_FULL: { label: 'Bin B full', detail: 'Fill bin B to capacity.', expectAlarm: 'ALM-008' },
-  BRIDGE_TIMEOUT: { label: 'Bridge timeout', detail: 'Controller link heartbeat stops.', expectAlarm: 'ALM-009' },
-  EXIT_A_CHATTER: { label: 'Exit A chatter', detail: 'Lane A exit sensor bounces per product.', expectAlarm: '— (dedupe)' },
-  AMBIGUOUS_NEXT: { label: 'Ambiguous next item', detail: 'Next fed product reports both class bits.', expectAlarm: 'ALM-010' },
+/** One-shot faults act on the next bottle and then clear themselves. */
+export const ONE_SHOT_FAULTS: ReadonlySet<FaultKind> = new Set<FaultKind>(['BAD_TARE', 'CAP_MISSING', 'CAP_SLANT']);
+
+export const FAULT_LABELS: Record<FaultKind, { label: string; detail: string; expect: string; group: 'Safety' | 'Machine' | 'Product' | 'Upstream / downstream' }> = {
+  ESTOP: { label: 'E-stop', detail: 'E-stop feedback lost (status only, not a safety function).', expect: 'ALM-001 · abort', group: 'Safety' },
+  DOOR_OPEN: { label: 'Guard door open', detail: 'A polycarbonate guard door opens.', expect: 'ALM-002 · abort', group: 'Safety' },
+  AIR_LOW: { label: 'Low air', detail: 'Supply pressure drops below threshold.', expect: 'ALM-005 · abort', group: 'Machine' },
+  INDEX_SERVO_FAULT: { label: 'Index servo fault', detail: 'Index drive trips.', expect: 'ALM-003 · abort', group: 'Machine' },
+  INDEX_JAM: { label: 'Index jam', detail: 'The next index move stalls part-way.', expect: 'ALM-004 · abort', group: 'Machine' },
+  NOZZLE_STUCK: { label: 'Nozzle beam stuck', detail: 'Beam never reaches dive depth.', expect: 'ALM-006 · abort', group: 'Machine' },
+  CAPPER_STUCK: { label: 'Capper stuck', detail: 'Capping head never reaches the bottles.', expect: 'ALM-007 · abort', group: 'Machine' },
+  PUMP_FAULT: { label: 'Pump fault', detail: 'Pump drives drop ready.', expect: 'ALM-021 · abort', group: 'Machine' },
+  LOADCELL_FAULT: { label: 'Load cell fault', detail: 'Tare-out cell 2 reads out of range.', expect: 'ALM-017 · abort', group: 'Machine' },
+  VISION_FAULT: { label: 'Vision fault', detail: 'Camera drops ready.', expect: 'ALM-019 · abort', group: 'Machine' },
+  REJECT_PUSHER_STUCK: { label: 'Reject pusher stuck', detail: 'Pushers do not extend; rejects ride on.', expect: 'ALM-008 · abort', group: 'Machine' },
+  NOZZLE_DRIFT: { label: 'Nozzle 3 drift', detail: 'Nozzle 3 under-doses by 4 %.', expect: 'Rejects, then weight control corrects', group: 'Product' },
+  BAD_TARE: { label: 'Light bottle', detail: 'Next bottle is out of tare window (one shot).', expect: 'Reject TARE, not filled', group: 'Product' },
+  CAP_MISSING: { label: 'Missing cap', detail: 'Next capping misses one cap (one shot).', expect: 'Reject CAP_TORQUE', group: 'Product' },
+  CAP_SLANT: { label: 'Slanted cap', detail: 'Next cap goes on crooked (one shot).', expect: 'Reject CAP_VISION', group: 'Product' },
+  INFEED_STARVED: { label: 'Infeed starved', detail: 'Upstream bottle supply stops.', expect: 'ALM-014 · suspend', group: 'Upstream / downstream' },
+  OUTFEED_BLOCKED: { label: 'Outfeed blocked', detail: 'Downstream stops taking bottles.', expect: 'ALM-015 · suspend', group: 'Upstream / downstream' },
+  CAP_CHUTE_EMPTY: { label: 'Cap chute empty', detail: 'Cap bowl stops feeding.', expect: 'ALM-016 · suspend', group: 'Upstream / downstream' },
+  TANK_SUPPLY_FAIL: { label: 'Tank supply fail', detail: 'Product stops flowing into the buffer tank.', expect: 'ALM-012, then ALM-013 · suspend', group: 'Upstream / downstream' },
+  BOTTLE_DOWN: { label: 'Bottle down', detail: 'A bottle topples in the infeed.', expect: 'ALM-018 · hold', group: 'Product' },
 };
 
-export type ProductClass = 'A' | 'B' | 'UNKNOWN' | 'AMBIGUOUS';
-export type Lane = 'A' | 'B';
 export type PushButton = 'START' | 'STOP' | 'RESET';
+export type MachineMode = 'PRODUCTION' | 'MAINTENANCE';
+export type SignMeaning = 'PERFORMED' | 'RELEASED';
 
-export type CommandBody =
+export type MachineCommandBody =
   | { type: 'START' }
   | { type: 'STOP' }
+  | { type: 'HOLD' }
+  | { type: 'UNHOLD' }
   | { type: 'RESET' }
+  | { type: 'CLEAR' }
   | { type: 'ACKNOWLEDGE_ALARM'; alarmId?: string }
-  | { type: 'SET_AUTO' }
-  | { type: 'SET_MANUAL' }
-  | { type: 'SET_SPEED'; value: number }
-  | { type: 'SET_TARGET'; value: number }
-  | { type: 'SET_FEED_INTERVAL'; value: number }
-  | { type: 'SET_LANE_CAPACITY'; lane: Lane; value: number }
-  | { type: 'SET_LANE_FULL_RULE'; rule: LaneFullRule }
-  | { type: 'FEED_ONE_PRODUCT'; productClass?: ProductClass }
+  | { type: 'SET_MODE'; mode: MachineMode }
+  | { type: 'SET_PARAM'; key: SetpointKey; value: number; reason: string }
+  | { type: 'JOG_INDEX' }
+  | { type: 'JOG_NOZZLE' }
+  | { type: 'JOG_CAPPER' }
+  | { type: 'TEST_REJECT'; head: Head }
+  | { type: 'CONFIRM_LINE_CLEARANCE' };
+
+export type GmpCommandBody =
+  | { type: 'LOGIN'; username: string; password: string; verified?: boolean }
+  | { type: 'LOGOUT' }
+  | { type: 'CREATE_BATCH'; batchNo: string; recipeId: RecipeId; target: number }
+  | { type: 'END_BATCH'; reason: string }
+  | { type: 'SIGN_BATCH'; batchNo: string; meaning: SignMeaning; username: string; password: string; comment?: string; verified?: boolean }
+  | { type: 'UNLOCK_USER'; username: string };
+
+export type PlantCommandBody =
   | { type: 'INJECT_FAULT'; fault: FaultKind }
   | { type: 'CLEAR_FAULT'; fault: FaultKind }
-  | { type: 'JOG_DIVERTER_A' }
-  | { type: 'JOG_DIVERTER_B' }
-  | { type: 'JOG_CONVEYOR'; durationMs: number }
-  | { type: 'EMPTY_BIN'; lane: Lane | 'REJECT' }
-  | { type: 'CLEAR_LINE' }
   | { type: 'HOLD_PUSHBUTTON'; button: PushButton; durationMs: number }
-  | { type: 'RESET_COUNTERS' };
+  | { type: 'REMOVE_BOTTLES' };
 
+export type CommandBody = MachineCommandBody | GmpCommandBody | PlantCommandBody;
 export type CommandType = CommandBody['type'];
 
 export type Command = CommandBody & {
@@ -97,58 +113,55 @@ export interface CommandResult {
   atMs: number;
 }
 
-export const COMMAND_TYPES: readonly CommandType[] = [
+export const MACHINE_COMMANDS = [
   'START',
   'STOP',
+  'HOLD',
+  'UNHOLD',
   'RESET',
+  'CLEAR',
   'ACKNOWLEDGE_ALARM',
-  'SET_AUTO',
-  'SET_MANUAL',
-  'SET_SPEED',
-  'SET_TARGET',
-  'SET_FEED_INTERVAL',
-  'SET_LANE_CAPACITY',
-  'SET_LANE_FULL_RULE',
-  'FEED_ONE_PRODUCT',
-  'INJECT_FAULT',
-  'CLEAR_FAULT',
-  'JOG_DIVERTER_A',
-  'JOG_DIVERTER_B',
-  'JOG_CONVEYOR',
-  'EMPTY_BIN',
-  'CLEAR_LINE',
-  'HOLD_PUSHBUTTON',
-  'RESET_COUNTERS',
-];
+  'SET_MODE',
+  'SET_PARAM',
+  'JOG_INDEX',
+  'JOG_NOZZLE',
+  'JOG_CAPPER',
+  'TEST_REJECT',
+  'CONFIRM_LINE_CLEARANCE',
+] as const satisfies readonly MachineCommandBody['type'][];
+export const GMP_COMMANDS = ['LOGIN', 'LOGOUT', 'CREATE_BATCH', 'END_BATCH', 'SIGN_BATCH', 'UNLOCK_USER'] as const satisfies readonly GmpCommandBody['type'][];
+export const PLANT_COMMANDS = ['INJECT_FAULT', 'CLEAR_FAULT', 'HOLD_PUSHBUTTON', 'REMOVE_BOTTLES'] as const satisfies readonly PlantCommandBody['type'][];
 
-/** Commands that act on the virtual plant rather than the controller. Mode A / test only. */
-export const SIMULATION_ONLY_COMMANDS: ReadonlySet<CommandType> = new Set<CommandType>([
-  'INJECT_FAULT',
-  'CLEAR_FAULT',
-  'FEED_ONE_PRODUCT',
-  'EMPTY_BIN',
-  'CLEAR_LINE',
-  'HOLD_PUSHBUTTON',
-]);
+export const COMMAND_TYPES: readonly CommandType[] = [...MACHINE_COMMANDS, ...GMP_COMMANDS, ...PLANT_COMMANDS];
+
+const MACHINE_SET: ReadonlySet<string> = new Set(MACHINE_COMMANDS);
+const GMP_SET: ReadonlySet<string> = new Set(GMP_COMMANDS);
+const PLANT_SET: ReadonlySet<string> = new Set(PLANT_COMMANDS);
+
+export function commandLayer(type: CommandType): 'machine' | 'gmp' | 'plant' {
+  if (MACHINE_SET.has(type)) return 'machine';
+  if (GMP_SET.has(type)) return 'gmp';
+  return 'plant';
+}
+
+export function isPlantCommand(c: { type: CommandType }): c is PlantCommandBody {
+  return PLANT_SET.has(c.type);
+}
 
 export type ValidationResult = { ok: true; command: Command } | { ok: false; error: string };
 
 const ORIGINS: readonly CommandOrigin[] = ['HMI', 'FAT', 'SCENARIO', 'TEST', 'REPLAY'];
-const CLASSES: readonly ProductClass[] = ['A', 'B', 'UNKNOWN', 'AMBIGUOUS'];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
-
 function finite(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
 }
+function str(v: unknown, max: number): v is string {
+  return typeof v === 'string' && v.length <= max;
+}
 
-/**
- * Structural validation only. Range checks on setpoints are deliberately
- * performed by the controller so that out-of-range values raise ALM-012
- * and are logged (FAT-18), rather than silently dropped here.
- */
 export function validateCommand(raw: unknown): ValidationResult {
   if (!isRecord(raw)) return { ok: false, error: 'Command must be an object' };
   const { id, type, origin, issuedAtMs } = raw;
@@ -159,40 +172,81 @@ export function validateCommand(raw: unknown): ValidationResult {
 
   const t = type as CommandType;
   switch (t) {
-    case 'SET_SPEED':
-    case 'SET_TARGET':
-    case 'SET_FEED_INTERVAL':
-      if (!finite(raw.value)) return { ok: false, error: `${t}: value must be a finite number` };
+    case 'ACKNOWLEDGE_ALARM':
+      if (raw.alarmId !== undefined && typeof raw.alarmId !== 'string') return { ok: false, error: 'ACKNOWLEDGE_ALARM: alarmId must be a string' };
       break;
-    case 'SET_LANE_CAPACITY':
-      if (raw.lane !== 'A' && raw.lane !== 'B') return { ok: false, error: 'SET_LANE_CAPACITY: lane must be A or B' };
-      if (!finite(raw.value)) return { ok: false, error: 'SET_LANE_CAPACITY: value must be a finite number' };
+    case 'SET_MODE':
+      if (raw.mode !== 'PRODUCTION' && raw.mode !== 'MAINTENANCE') return { ok: false, error: 'SET_MODE: mode must be PRODUCTION or MAINTENANCE' };
       break;
-    case 'SET_LANE_FULL_RULE':
-      if (raw.rule !== 'REROUTE_TO_REJECT' && raw.rule !== 'PAUSE') return { ok: false, error: 'SET_LANE_FULL_RULE: rule must be REROUTE_TO_REJECT or PAUSE' };
+    case 'SET_PARAM':
+      if (typeof raw.key !== 'string' || !(SETPOINT_KEYS as readonly string[]).includes(raw.key)) return { ok: false, error: 'SET_PARAM: unknown setpoint' };
+      if (!finite(raw.value)) return { ok: false, error: 'SET_PARAM: value must be a finite number' };
+      if (!str(raw.reason, 200)) return { ok: false, error: 'SET_PARAM: reason must be a string (≤200 chars)' };
       break;
-    case 'FEED_ONE_PRODUCT':
-      if (raw.productClass !== undefined && !(CLASSES as readonly unknown[]).includes(raw.productClass)) return { ok: false, error: 'FEED_ONE_PRODUCT: invalid productClass' };
+    case 'TEST_REJECT':
+      if (raw.head !== 1 && raw.head !== 2 && raw.head !== 3 && raw.head !== 4) return { ok: false, error: 'TEST_REJECT: head must be 1-4' };
+      break;
+    case 'LOGIN':
+      if (!str(raw.username, 32) || !str(raw.password, 64)) return { ok: false, error: 'LOGIN: username and password must be strings' };
+      if (raw.verified !== undefined && typeof raw.verified !== 'boolean') return { ok: false, error: 'LOGIN: verified must be boolean' };
+      break;
+    case 'CREATE_BATCH':
+      if (!str(raw.batchNo, 24) || !/^[A-Z0-9-]{3,24}$/.test(raw.batchNo)) return { ok: false, error: 'CREATE_BATCH: batch number must be 3-24 chars of A-Z, 0-9 or -' };
+      if (typeof raw.recipeId !== 'string' || !(RECIPE_IDS as readonly string[]).includes(raw.recipeId)) return { ok: false, error: 'CREATE_BATCH: unknown recipe' };
+      if (!finite(raw.target)) return { ok: false, error: 'CREATE_BATCH: target must be a finite number' };
+      break;
+    case 'END_BATCH':
+      if (!str(raw.reason, 200)) return { ok: false, error: 'END_BATCH: reason must be a string' };
+      break;
+    case 'SIGN_BATCH':
+      if (!str(raw.batchNo, 24)) return { ok: false, error: 'SIGN_BATCH: batchNo must be a string' };
+      if (raw.meaning !== 'PERFORMED' && raw.meaning !== 'RELEASED') return { ok: false, error: 'SIGN_BATCH: meaning must be PERFORMED or RELEASED' };
+      if (!str(raw.username, 32) || !str(raw.password, 64)) return { ok: false, error: 'SIGN_BATCH: username and password must be strings' };
+      if (raw.comment !== undefined && !str(raw.comment, 200)) return { ok: false, error: 'SIGN_BATCH: comment must be a string' };
+      if (raw.verified !== undefined && typeof raw.verified !== 'boolean') return { ok: false, error: 'SIGN_BATCH: verified must be boolean' };
+      break;
+    case 'UNLOCK_USER':
+      if (!str(raw.username, 32)) return { ok: false, error: 'UNLOCK_USER: username must be a string' };
       break;
     case 'INJECT_FAULT':
     case 'CLEAR_FAULT':
       if (typeof raw.fault !== 'string' || !(FAULT_KINDS as readonly string[]).includes(raw.fault)) return { ok: false, error: `${t}: unknown fault kind` };
       break;
-    case 'JOG_CONVEYOR':
-      if (!finite(raw.durationMs) || raw.durationMs <= 0) return { ok: false, error: 'JOG_CONVEYOR: durationMs must be > 0' };
-      break;
-    case 'EMPTY_BIN':
-      if (raw.lane !== 'A' && raw.lane !== 'B' && raw.lane !== 'REJECT') return { ok: false, error: 'EMPTY_BIN: lane must be A, B or REJECT' };
-      break;
     case 'HOLD_PUSHBUTTON':
       if (raw.button !== 'START' && raw.button !== 'STOP' && raw.button !== 'RESET') return { ok: false, error: 'HOLD_PUSHBUTTON: invalid button' };
       if (!finite(raw.durationMs) || raw.durationMs <= 0 || raw.durationMs > 60_000) return { ok: false, error: 'HOLD_PUSHBUTTON: durationMs must be in (0, 60000]' };
-      break;
-    case 'ACKNOWLEDGE_ALARM':
-      if (raw.alarmId !== undefined && typeof raw.alarmId !== 'string') return { ok: false, error: 'ACKNOWLEDGE_ALARM: alarmId must be a string' };
       break;
     default:
       break;
   }
   return { ok: true, command: raw as unknown as Command };
+}
+
+/** One-line description for traces and the audit trail. Never includes passwords. */
+export function describeCommand(cmd: CommandBody): string {
+  switch (cmd.type) {
+    case 'SET_PARAM':
+      return `SET_PARAM(${cmd.key} = ${cmd.value})`;
+    case 'SET_MODE':
+      return `SET_MODE(${cmd.mode})`;
+    case 'TEST_REJECT':
+      return `TEST_REJECT(head ${cmd.head})`;
+    case 'ACKNOWLEDGE_ALARM':
+      return `ACKNOWLEDGE_ALARM(${cmd.alarmId ?? 'all'})`;
+    case 'LOGIN':
+      return `LOGIN(${cmd.username})`;
+    case 'CREATE_BATCH':
+      return `CREATE_BATCH(${cmd.batchNo}, ${cmd.recipeId}, ${cmd.target})`;
+    case 'SIGN_BATCH':
+      return `SIGN_BATCH(${cmd.batchNo}, ${cmd.meaning}, ${cmd.username})`;
+    case 'UNLOCK_USER':
+      return `UNLOCK_USER(${cmd.username})`;
+    case 'INJECT_FAULT':
+    case 'CLEAR_FAULT':
+      return `${cmd.type}(${cmd.fault})`;
+    case 'HOLD_PUSHBUTTON':
+      return `HOLD_PUSHBUTTON(${cmd.button}, ${cmd.durationMs} ms)`;
+    default:
+      return cmd.type;
+  }
 }

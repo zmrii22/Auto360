@@ -2,10 +2,10 @@
  * Browser runtime around the deterministic Simulation.
  *
  * - Fixed 20 ms control ticks driven by an accumulator, independent of the
- *   render frame rate (NFR-002). Time scale and pause only change how many
+ *   render frame rate. Time scale and pause only change how many
  *   ticks run per frame, never the tick length, so behaviour is identical.
  * - The HMI reads a throttled snapshot (~12 Hz); the 3D scene reads the
- *   latest snapshot every frame. Both come from the same Simulation (FR-015).
+ *   latest snapshot every frame. Both come from the same Simulation.
  * - Nothing here talks to a network or to hardware.
  */
 import { TIMING, type CommandBody, type CommandResult, type SimSnapshot, type TraceEvent } from '@autoline/contracts';
@@ -14,10 +14,8 @@ import { Store } from './store.ts';
 
 export interface HistorySample {
   t: number;
-  a: number;
-  b: number;
+  good: number;
   rej: number;
-  speed: number;
   state: string;
 }
 
@@ -63,7 +61,7 @@ export class SimRuntime {
   }
 
   private static build(s: Scenario): Simulation {
-    return new Simulation({ seed: s.seed, ...(s.config ? { config: s.config } : {}), ...(s.classMix ? { classMix: s.classMix } : {}) });
+    return new Simulation({ seed: s.seed, ...(s.setpoints ? { setpoints: s.setpoints } : {}) });
   }
 
   // ------------------------------------------------------------------ loop
@@ -119,15 +117,7 @@ export class SimRuntime {
 
   private sample(): void {
     const c = this.sim.controller;
-    const k = c.tracker.counters;
-    this.history.push({
-      t: this.sim.timeMs,
-      a: k.acceptedA,
-      b: k.acceptedB,
-      rej: k.rejected,
-      speed: this.sim.plant.snapshot([]).beltSpeed,
-      state: c.state,
-    });
+    this.history.push({ t: this.sim.timeMs, good: c.counters.good, rej: c.counters.rejected, state: c.state });
     if (this.history.length > 3600) this.history.shift();
   }
 
@@ -186,6 +176,16 @@ export class SimRuntime {
     this.publish({ scenario, replayOf: null, lastResult: null, paused: false });
   }
 
+  /** Full audit trail (the snapshot carries only the newest entries). */
+  auditTrail() {
+    return this.sim.gmp.auditTrail;
+  }
+
+  /** Full re-verification of the audit hash chain from the first entry. */
+  verifyAudit() {
+    return this.sim.gmp.verifyChain(true);
+  }
+
   exportTrace(): TraceFile {
     return this.sim.exportTrace();
   }
@@ -194,8 +194,8 @@ export class SimRuntime {
   loadTrace(raw: unknown, name: string): { ok: true } | { ok: false; error: string } {
     try {
       const file = raw as TraceFile;
-      if (!file || file.format !== 'autoline360-trace' || file.version !== 1 || !Array.isArray(file.commands)) {
-        return { ok: false, error: 'Not an AutoLine 360 trace file (format autoline360-trace v1).' };
+      if (!file || file.format !== 'olf4-trace' || file.version !== 1 || !Array.isArray(file.commands)) {
+        return { ok: false, error: 'Not an OLF-4 trace file (format olf4-trace v1).' };
       }
       if (file.ticks > 2_000_000) return { ok: false, error: 'Trace too long to replay in the browser.' };
       const sim = Simulation.replay(file);

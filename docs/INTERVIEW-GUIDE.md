@@ -1,26 +1,52 @@
-# Interview demonstration guide (5–7 minutes)
+# Interview guide: presenting AutoLine 360 · OLF-4
 
-Before the call: open the deployed demo (or `npm run preview`), turn on **Configuration → Test mode**, then reload so the line starts in IDLE.
+A guide for walking an interviewer through the project in about ten minutes, with honest answers to the questions that usually follow.
 
-| Time | Do | Say |
+## The one-line pitch
+
+"A browser simulation of a four-head oral liquid filling and capping line: a deterministic PackML controller, an ISA-101-style operator HMI, a GMP batch record with audit trail and e-signatures, 24 virtual FAT scenarios, and a matching IEC 61131-3 ST package that has not yet been compiled on a PLC."
+
+## Ten-minute demo
+
+| Min | Show | Point to make |
 |---|---|---|
-| 0:00 | Overview, point at the header badge | "AutoLine 360 is a simulated sorting cell. My laptop has no admin rights, so it is all browser-side: a deterministic TypeScript controller that scans every 20 ms, a plant model, and an ISA-101-style HMI. Nothing connects to hardware." |
-| 0:30 | Click the classify photoeye in 3D → rating plate | "Every component carries its tag, live signals, related alarms and its ST block. The 3D view and the HMI read the same controller snapshot." |
-| 1:15 | START (F2). Watch PRECHECK → RUNNING | "START is edge-triggered and only accepted from IDLE with permissives. Precheck holds 600 ms of stable conditions before running." |
-| 1:45 | Auto cycle screen: tracking table | "The controller never knows product IDs. It builds its own FIFO from the entry photoeye and encoder, fires diverters on position, and only counts on an exit-sensor confirmation, debounced 150 ms." |
-| 2:45 | Overview, test panel → Inject drive fault | "Drive fault: ALM-003 trips to FAULT, motion off, red lamp, buzzer. RESET is disabled and says why." |
-| 3:30 | Clear fault → ACK (F4) → RESET (F5) | "Acknowledge and reset are separate. Reset returns to IDLE, never to RUNNING. A held START is ignored until pressed again." |
-| 4:15 | Architecture screen → cross-reference table; open `plc/codesys/FB_MachineSequence.st` | "Each TS block has a Structured Text counterpart. They are **not compiled**: I had no PLC toolchain, so the status says NOT_VERIFIED, and I list six differences I found between them." |
-| 5:00 | FAT runner → Run all 18 → open FAT-06 | "Eighteen virtual FAT scenarios with assertions, seeds, state sequences and evidence IDs. A scenario passes only if every assertion passes. FAT-06 sorts 100 seeded items and matches ground truth exactly. These are virtual, not a real FAT." |
-| 6:00 | Configuration → Save trace, Load trace | "Runs are deterministic: same seed and commands give the same logical hash, so any fault can be replayed exactly." |
+| 0–1 | Overview, STOPPED, nobody logged in | START is disabled and says why. STOP works without a login. |
+| 1–3 | Log in `op1`, create batch OLF-26001 (R-100, 40 bottles), RESET, START | PackML: RESET never starts the machine; START needs an operator, a batch and every permissive. |
+| 3–4 | Line page: register table | Each bottle is tracked through seven stations with tare, dose, net weight, torque and vision. |
+| 4–5 | Quality page | Net-weight chart against tolerance; Cpk per nozzle; weight control correction per nozzle. |
+| 5–6 | Simulation panel: inject Nozzle drift | Weight control corrects the nozzle within a few bottles; if it cannot, ALM-010/011 holds the line. |
+| 6–7 | Inject Guard door open | ABORT in the same scan; outputs safe; CLEAR, line clearance, RESET. Bottles in the machine are written off as cleared, so reconciliation still balances. |
+| 7–8 | Batch completes; sign PERFORMED as `op1`, RELEASED as `sup1` | Signature needs the password again, is bound to a hash of the record, and the releaser must be a different person. |
+| 8–9 | Audit trail: verify chain | Every action, including denied ones, is hash-chained. FAT-19 proves that an edited entry is detected. |
+| 9–10 | FAT page: run all | 24/24 PASS, labelled virtual only. Then show `plc/codesys/` and `docs/12-PLC-VALIDATION-STATUS.md`. |
 
-## Likely questions
+## Questions you will be asked
 
-- **Why not a real PLC?** No admin rights to install CODESYS or TwinCAT. Next step: compile on an authorised machine and compare traces with the TS model.
-- **Is the E-stop safe?** No. It models status feedback from a separate safety system. A real one is hard-wired and rated (ISO 13849-1).
-- **How do you stop double counts?** Counting happens only on exit-sensor edges that match a tracked slot. Chatter within 150 ms is suppressed, and unmatched edges raise ALM-014 instead of counting.
-- **What happens to tracking after a jam?** Jam, stuck entry sensor, diverter fault and missed exit invalidate tracking. The FIFO is purged on reset, and the purged count is reported.
+**Has this run on a real PLC?**
+No. The ST package mirrors the TypeScript controller block by block, but it has not been compiled. The status is `PLC_RUNTIME_VALIDATION=NOT_VERIFIED`, and `plc/README.md` lists eight known differences and the compile checklist. The next step is to compile it in CODESYS on a machine where that is allowed and run the same 24 scenarios against it.
 
-## Resume line (accurate as built)
+**Why TypeScript for the controller?**
+It runs in the browser with the HMI, so the whole system can be shown from a link and tested in CI. The design keeps PLC discipline: one scan with a fixed order, no wall clock, no random numbers, time passed in by the caller, outputs rebuilt from a safe image every scan. That is what makes the FAT deterministic and replayable.
 
-> Built AutoLine 360, a browser-based conveyor sorting simulator: a deterministic TypeScript virtual controller (20 ms scan, encoder FIFO tracking, ISA-18.2-style alarms), an interactive React Three Fiber HMI, 18 automated virtual FAT scenarios, and an uncompiled IEC 61131-3 Structured Text package cross-referenced to the tested logic.
+**Is the E-stop a safety function?**
+No. It is a status input from a separate safety system. The controller reacts to it (abort, outputs safe) but the safety function itself must be hard-wired and rated. The project gives no wiring and no safety design.
+
+**Is the batch record Part 11 compliant?**
+It demonstrates the intent: unique users, roles, lockout, session timeout, a hash-chained audit trail with reasons for change, signatures with meaning and re-authentication, and a release that needs a different person. It is not a validated system: no GAMP 5 assessment, no IQ/OQ/PQ, demo passwords in the bundle and records that do not survive a reload.
+
+**How does weight control avoid over-correcting?**
+Every correction increments the nozzle's generation. A bottle filled before the correction is still weighed but cannot correct again, because its error is already accounted for. Fine corrections average three in-tolerance samples with a deadband; out-of-tolerance bottles correct at once. The correction is clamped to ±6 %, and reaching the clamp holds the line for inspection.
+
+**What happens to bottles in the machine after an abort?**
+They are treated as suspect. RESET is refused until line clearance is confirmed, and the sensors must show the machine empty. The tracked bottles are counted as *cleared*, so loaded = good + rejected + cleared + in machine still balances.
+
+**What would you do next?**
+1. Compile and test the ST package on a soft PLC.
+2. Add FAT scenarios for the ten alarms that have none yet.
+3. Build a localhost-only bridge so the same HMI can talk to the soft PLC, with heartbeat supervision.
+
+## Things not to say
+
+- That it is validated, certified, compliant or production-ready.
+- That it was tested on a PLC or real hardware.
+- That the virtual FAT is a FAT of a machine.

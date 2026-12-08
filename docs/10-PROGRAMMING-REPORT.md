@@ -2,31 +2,35 @@
 
 | Field | Value |
 |---|---|
-| Project | AutoLine 360 |
-| Revision | 0.1.0 (initial implementation) |
+| Project | AutoLine 360 · OLF-4 oral liquid filling and capping line |
+| Revision | 0.2.0 (rebuild from the conveyor sorting cell to OLF-4) |
 | Date | 2026-12-08 |
-| Scope | Mode A: TS virtual controller, plant model, HMI, 3D cell, virtual FAT, ST source package |
+| Scope | In-browser simulation: TS virtual controller, plant model, GMP layer, HMI, 3D line, virtual FAT, ST source package |
 | PLC status | `PLC_RUNTIME_VALIDATION=NOT_VERIFIED` |
 
 ## Changes in this revision
 
-- `packages/contracts`: I/O image and dictionary, 14-alarm catalogue, config limits and timing, command union with structural validation, snapshot and trace types.
-- `packages/controller`: deterministic `VirtualController`. Blocks:
-  - IEC-style RTrig/FTrig/Ton/Ctu primitives
-  - AlarmManager (ISA-18.2 lifecycle)
-  - Diverter step chain
-  - ProductTracker (encoder FIFO)
-  - ExitDebounce
-- `packages/mechanics`: seeded plant model, covering:
-  - VFD ramps and STO-like drive-ready loss
-  - feeder, photoeyes, class sensor
-  - cylinders with stroke time
-  - gravity lanes and bins
-  - 13 fault kinds
-- `packages/simulation`: fixed-tick `Simulation`, trace and logical hash, replay, 5 scenarios, 18 FAT scenarios with CSV/JSON export.
-- `apps/web`: React 19 + React Three Fiber HMI, 9 screens, procedural 3D cell, test panel, F2–F5 shortcuts, reduced motion.
-- `plc/codesys`: 13 ST source files (3 DUT, 3 GVL, 6 FB, 1 PRG); generated I/O and alarm CSV/JSON; example Modbus map.
-- Tooling: ESLint (typescript-eslint + react-hooks), Vitest, Playwright (local Edge), GitHub Actions CI and Pages deploy.
+The previous machine (a conveyor sorting cell) was replaced as a whole. Nothing of its process logic remains.
+
+- `packages/contracts`
+  - 72 logical I/O points (36 DI, 13 AI, 19 DO, 4 AO).
+  - 22 alarms with ABORT / HOLD / SUSPEND / NONE actions and latching.
+  - 3 recipes, 4 validated setpoints, controller timing.
+  - 7-station layout, command union, snapshot types, GMP types (roles, permissions, audit entry, batch record, signatures, reconciliation).
+- `packages/controller`
+  - PackML state machine (15 states) with PRODUCTION / MAINTENANCE modes.
+  - Machine cycle WAIT → INDEX → SETTLE → WORK; 7 × 4 shift register.
+  - Fill (dive, dose, up), cap (down, spin, up), tare-in, tare-out and vision stations.
+  - Closed-loop weight control per nozzle with correction generations and a ±6 % clamp.
+  - Reject and outfeed confirmation, line clearance, jogs, stack light, OEE time accounting.
+- `packages/mechanics`: seeded plant model with index servo, nozzle beam, servo pumps with per-nozzle bias, capper, load cells with settle noise, vision, reject pushers and chute, outfeed, buffer tank; 20 fault kinds, 3 of them one-shot.
+- `packages/simulation`
+  - GMP layer: demo users, lockout, session timeout, SHA-256 audit chain, batch lifecycle, EBR, PERFORMED / RELEASED signatures.
+  - 5 scenarios and 24 virtual FAT scenarios with JSON/CSV evidence.
+- `apps/web`: 11 pages (Overview, Line, Batch, Quality, Maintenance, I/O, Alarms, Audit trail, Settings, FAT, Architecture), log-in and signature dialogs, procedural 3D line.
+- `plc/codesys`: 15 ST files: `DUT_Types`, `DUT_Alarm`, `GVL_IO`, `GVL_Config` (+ `GVL_Setpoints`), `GVL_HMI`, `GVL_Line`, eight function blocks, `PRG_Main`. Generated I/O, alarm and recipe CSV/JSON; example Modbus map.
+- Tests: E2E suite rewritten for the new machine (7 HMI tests and operator test cases TC-01…TC-16); live-site suite adapted.
+- Documents 01–12, README, runbook, interview guide and standards note rewritten.
 
 ## Verification performed (actual commands, this machine)
 
@@ -34,26 +38,33 @@
 |---|---|
 | `npm run typecheck` | 0 errors |
 | `npm run lint` | 0 problems |
-| `npm test` | 94/94 passed |
-| `npm run fat:report` | 18/18 PASS (virtual) |
-| `npm run build` | built (one JS chunk ≈ 1.36 MB, 374 kB gzip) |
-| `npm run test:e2e` | 7/7 passed (Microsoft Edge via Playwright `channel: msedge`) |
+| `npm test` | 94/94 passed (6 files) |
+| `npm run fat:report` | 24/24 PASS, virtual only; evidence IDs identical to the previous run |
+| `npm run build` | built; one JS chunk 1,431 kB (397 kB gzip) |
+| `npm run test:e2e` | 23/23 passed (Microsoft Edge via Playwright `channel: msedge`, 4.3 min) |
+| `npm run plc:export` | 72 I/O points, 22 alarms, 3 recipes written |
+| `npm run test:live` | not run: the new build is not deployed yet |
+| ST compile | not run: no PLC compiler available on this machine (BLOCKED) |
 
 ## Defects found and fixed during verification
 
 | Found by | Defect | Fix |
 |---|---|---|
-| Unit test | Batch stop cut off the last product before it reached the reject bin | 1.5 s run-out after target reached |
-| Unit test | Lane-full decision at classification let extra products into a full lane | Decision moved to the diverter (reroute) |
-| Unit test | Latched detection alarms could never reset (condition re-asserted) | Raised as events at detection; reset blockers check diverter home |
-| E2E | Test panel covered START/RESET | Panel docks left |
-| E2E | drei `<Html>` labels threw `removeChild` on leaving Overview | Labels portal into a layer the scene owns |
-| Visual review | Header text double-encoded (PowerShell 5.1 ANSI read) | File re-encoded as UTF-8 |
-| Visual review | Trend chart labels overlapped at zero; uneven ticks | Empty state, nice tick steps, label spreading |
+| E2E | TC-01 expected STOP to be accepted in STOPPED; the controller correctly refuses it there | Test now checks that STOP reached the controller and was not refused for access reasons |
+| E2E review | The FAT summary assertion could match while the run was still in progress | Poll until all 24 results are in, then assert `24/24 PASS · 0 not passed` |
+| Visual review | Header cells overflowed at 1600 px wide | Lower-priority cells hide below 1840 px; long badge text hides below 1560 px |
+| Visual review | Quality chart and PackML diagram SVGs rendered oversized | Fixed viewBox and maximum widths; PackML diagram re-laid out |
+| ST self-review | 2D array slice passed to a function block (not valid ST) | Copy the tare-out group into a local array first |
+| ST self-review | Function-block output written from outside the block | Latched in a local variable in `PRG_Main` |
+| ST self-review | Two global variable lists with the same name | Persistent setpoints moved to `GVL_Setpoints` |
+| ST self-review | Array indexed by an enum (rejected with strict enums) | Index with `TO_INT(enum)` |
+| Doc review | EBR and audit-trail exports did not say they were simulation output | Exports now carry scope `SIMULATION_DEMO_NOT_A_GMP_RECORD` |
 
 ## Known limitations
 
-- ST not compiled; six known TS/ST differences are listed in `plc/README.md`.
-- Rendering performance is not profiled (NFR-003 target not measured).
-- The web bundle is not code-split.
-- No persistence beyond trace files and display preferences (localStorage). Reload starts a fresh simulation, by design (NFR-005).
+- ST not compiled; eight known TS/ST differences are listed in [`plc/README.md`](../plc/README.md).
+- Ten alarms have no dedicated FAT scenario or unit test yet (see [04-ALARM-MATRIX.md](04-ALARM-MATRIX.md)).
+- No heartbeat supervision for a future bridge.
+- Rendering performance is not profiled; the web bundle is not code-split.
+- Batch records and the audit trail exist only in memory and in exported files; a reload starts a fresh simulation (NFR-05).
+- The GMP layer is a demonstration and is not validated.

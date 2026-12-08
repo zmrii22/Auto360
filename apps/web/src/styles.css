@@ -560,28 +560,27 @@ code,
   white-space: nowrap;
 }
 
-.state.RUNNING {
+.state.t-run {
   color: var(--run);
   background: var(--run-bg);
 }
 
-.state.PRECHECK,
-.state.STOPPING {
+.state.t-warn {
   color: var(--warn);
   background: var(--warn-bg);
 }
 
-.state.FAULT {
+.state.t-fault {
   color: var(--fault);
   background: var(--fault-bg);
 }
 
-.state.IDLE {
+.state.t-idle {
   color: var(--idle);
   background: var(--idle-bg);
 }
 
-.state.MANUAL {
+.state.t-maint {
   color: var(--manual);
   background: #dbe4ee;
 }
@@ -606,20 +605,19 @@ code,
   gap: 8px;
 }
 
-.big-state.RUNNING {
+.big-state.t-run {
   color: var(--run);
 }
 
-.big-state.PRECHECK,
-.big-state.STOPPING {
+.big-state.t-warn {
   color: var(--warn);
 }
 
-.big-state.FAULT {
+.big-state.t-fault {
   color: var(--fault);
 }
 
-.big-state.IDLE {
+.big-state.t-idle {
   color: var(--ink-2);
 }
 
@@ -1094,11 +1092,13 @@ table.grid td.num {
   color: var(--fault);
 }
 
-.k-REJECTED {
+.k-REJECTED,
+.k-REJECT {
   color: #9c3a12;
 }
 
-.k-COUNT {
+.k-COUNT,
+.k-BATCH {
   color: var(--run);
 }
 
@@ -1107,11 +1107,14 @@ table.grid td.num {
 }
 
 .k-TRACK,
+.k-CYCLE,
 .k-PLANT {
   color: var(--label);
 }
 
 .k-COMMAND,
+.k-GMP,
+.k-WEIGHT,
 .k-CONFIG,
 .k-MODE,
 .k-ACK {
@@ -1499,6 +1502,239 @@ input:invalid {
   /* Phones: the trace dock would take half the screen; alarm history and
      I/O diagnostics remain on their own pages. */
   .dock {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------- OLF-4 additions */
+
+.nav a .badge.warn {
+  background: var(--warn-fill);
+  color: var(--ink);
+}
+
+.hbtn {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--shell-rule);
+  color: var(--shell-ink);
+  font-family: var(--font-label);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.hbtn:hover {
+  background: var(--shell-3);
+}
+
+.hbtn:focus-visible {
+  outline: 2px solid #7fa9d6;
+  outline-offset: 1px;
+}
+
+.batch-id {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-bottom: 2px;
+}
+
+.batch-id b {
+  font-size: 15px;
+}
+
+dialog.modal {
+  padding: 0;
+  border: 1px solid var(--rule-strong);
+  background: var(--plate);
+  color: var(--ink);
+  width: min(460px, calc(100vw - 32px));
+  box-shadow: 0 18px 48px rgb(10 12 14 / 0.45);
+}
+
+dialog.modal::backdrop {
+  background: rgb(20 24 28 / 0.55);
+}
+
+.modal-body {
+  padding: var(--s3) var(--s4) var(--s4);
+}
+
+.modal-form {
+  display: grid;
+  gap: 6px;
+}
+
+.modal-form label {
+  font-weight: 600;
+  font-size: 13px;
+  margin-top: 4px;
+}
+
+.modal-form .btn-row {
+  margin-top: 8px;
+}
+
+.modal-form .fields {
+  margin: 6px 0;
+}
+
+.sub-h {
+  font-family: var(--font-label);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin: 14px 0 6px;
+}
+
+.cycle-steps {
+  list-style: none;
+  margin: 0 0 var(--s3);
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--rule);
+}
+
+.cycle-steps li {
+  padding: var(--s2) var(--s3);
+  display: grid;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--label);
+  border-left: 1px solid var(--rule);
+}
+
+.cycle-steps li:first-child {
+  border-left: 0;
+}
+
+.cycle-steps li b {
+  font-family: var(--font-label);
+  letter-spacing: 0.08em;
+  color: var(--ink-2);
+}
+
+.cycle-steps li[aria-current='step'] {
+  background: var(--run-bg);
+  box-shadow: inset 0 -3px 0 var(--run);
+  color: var(--ink);
+}
+
+.cycle-steps li[aria-current='step'] b::before {
+  content: '▶ ';
+  color: var(--run);
+}
+
+.step-mark {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 0 5px;
+  font-family: var(--font-data);
+  font-size: 10.5px;
+  letter-spacing: 0;
+  border: 1px solid var(--rule-strong);
+  text-transform: none;
+}
+
+.step-mark.s-BUSY {
+  background: var(--run-bg);
+  color: var(--run);
+  border-color: var(--run);
+}
+
+.step-mark.s-DONE {
+  background: var(--plate-sunk);
+}
+
+table.reg-table th,
+table.reg-table td {
+  border-left: 1px solid #c9cfd5;
+}
+
+td.reg-cell {
+  min-width: 118px;
+  font-size: 11.5px;
+}
+
+td.reg-cell.empty-slot {
+  color: var(--rule-strong);
+  font-style: italic;
+  vertical-align: middle;
+  text-align: center;
+  background: repeating-linear-gradient(135deg, transparent 0 6px, rgb(109 118 127 / 0.08) 6px 12px);
+}
+
+td.reg-cell.rej {
+  background: var(--fault-bg);
+}
+
+.reg-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.reg-rej {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--fault);
+  font-weight: 700;
+  font-family: var(--font-label);
+  letter-spacing: 0.04em;
+}
+
+td.reg-cell dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 6px;
+  margin: 0;
+}
+
+td.reg-cell dt {
+  color: var(--label);
+}
+
+td.reg-cell dd {
+  margin: 0;
+  font-family: var(--font-data);
+  text-align: right;
+}
+
+td.reg-cell dd.bad {
+  color: var(--fault);
+  font-weight: 700;
+}
+
+.chart-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.chart-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* The header carries user, batch and mode on top of state; drop the least-used cells first. */
+@media (max-width: 1840px) {
+  .header-cells .hide-lg {
+    display: none;
+  }
+}
+
+@media (max-width: 1560px) {
+  .sim-badge .long {
     display: none;
   }
 }

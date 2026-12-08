@@ -1,108 +1,95 @@
 import { describe, expect, it } from 'vitest';
-import { Simulation, SCENARIOS } from '../src/index.ts';
+import { SCENARIOS, Simulation, canonical, sha256 } from '../src/index.ts';
 
-describe('Simulation pipeline', () => {
-  it('is deterministic for the same seed and commands (NFR-001)', () => {
-    const go = () => {
-      const s = new Simulation({ seed: 99 });
-      s.submit({ type: 'START' });
-      s.runFor(30_000);
-      return s;
-    };
-    const a = go();
-    const b = go();
-    expect(a.logicalHash).toBe(b.logicalHash);
-    expect(a.snapshot().counters).toEqual(b.snapshot().counters);
-    expect(a.snapshot().plant.products).toEqual(b.snapshot().plant.products);
+function running(seed = 11) {
+  const sim = new Simulation({ seed });
+  sim.submit({ type: 'LOGIN', username: 'op1', password: 'op1234' });
+  sim.submit({ type: 'CREATE_BATCH', batchNo: 'S-1', recipeId: 'R-100', target: 0 });
+  sim.submit({ type: 'RESET' });
+  sim.runFor(800);
+  sim.submit({ type: 'START' });
+  sim.runFor(1000);
+  return sim;
+}
+
+describe('SHA-256', () => {
+  it('matches the FIPS 180-4 test vectors', () => {
+    expect(sha256('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    expect(sha256('')).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+    expect(sha256('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq')).toBe('248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1');
   });
 
-  it('replays an exported trace through JSON serialisation', () => {
-    const s = new Simulation({ seed: 5 });
-    s.submit({ type: 'START' });
-    s.runFor(10_000);
-    s.submit({ type: 'SET_SPEED', value: 0.7 });
-    s.runFor(10_000);
-    const file = JSON.parse(JSON.stringify(s.exportTrace()));
-    const r = Simulation.replay(file);
-    expect(r.logicalHash).toBe(s.logicalHash);
-    expect(r.tick).toBe(s.tick);
+  it('canonical JSON ignores key order', () => {
+    expect(canonical({ b: 1, a: [1, { d: 2, c: 3 }] })).toBe(canonical({ a: [1, { c: 3, d: 2 }], b: 1 }));
+  });
+});
+
+describe('Simulation', () => {
+  it('reaches EXECUTE after login, batch, reset and start', () => {
+    expect(running().controller.state).toBe('EXECUTE');
   });
 
-  it('rejects malformed raw commands without side effects', () => {
-    const s = new Simulation({ seed: 1 });
-    const r = s.submitRaw({ type: 'START' });
+  it('rejects malformed commands without throwing', () => {
+    const sim = new Simulation({ seed: 1 });
+    expect(sim.submitRaw({ type: 'START' }).accepted).toBe(false);
+    expect(sim.submitRaw('nonsense').type).toBe('INVALID');
+  });
+
+  it('denies machine commands without a session and audits the denial', () => {
+    const sim = new Simulation({ seed: 1 });
+    const r = sim.submit({ type: 'RESET' });
     expect(r.accepted).toBe(false);
-    expect(s.controller.state).toBe('IDLE');
+    expect(sim.gmp.auditTrail.at(-1)?.outcome).toBe('DENIED');
   });
 
-  it('snapshot is the single source of UI state and never exposes a hardware link', () => {
-    const s = new Simulation({ seed: 1 });
-    const snap = s.snapshot();
-    expect(snap.source).toBe('TS_SIMULATOR');
-    expect(snap.connection.link).toBe('IN_PROCESS');
+  it('locks an account after three wrong passwords; admin unlocks it', () => {
+    const sim = new Simulation({ seed: 1 });
+    for (let i = 0; i < 3; i++) sim.submit({ type: 'LOGIN', username: 'op1', password: 'nope' });
+    expect(sim.submit({ type: 'LOGIN', username: 'op1', password: 'op1234' }).reason).toMatch(/locked/);
+    sim.submit({ type: 'LOGIN', username: 'adm1', password: 'adm1234' });
+    expect(sim.submit({ type: 'UNLOCK_USER', username: 'op1' }).accepted).toBe(true);
+    expect(sim.submit({ type: 'LOGIN', username: 'op1', password: 'op1234' }).accepted).toBe(true);
   });
 
-  it('lane-full reroute scenario routes A to reject after capacity, without faulting', () => {
-    const scn = SCENARIOS.find((x) => x.id === 'lane-full-reroute')!;
-    const s = new Simulation({ seed: scn.seed, config: scn.config, classMix: scn.classMix });
-    s.submit({ type: 'START' });
-    s.runFor(60_000);
-    const snap = s.snapshot();
-    // Capacity 4; at most one product can already be on the gravity lane when the switch makes.
-    expect(snap.plant.bins.A).toBeGreaterThanOrEqual(4);
-    expect(snap.plant.bins.A).toBeLessThanOrEqual(5);
-    expect(snap.counters.rerouted).toBeGreaterThan(0);
-    expect(snap.counters.untrackedExits).toBe(0);
-    expect(snap.machineState).toBe('RUNNING');
-    expect(snap.activeAlarmIds).toContain('ALM-008');
+  it('redacts passwords in the recorded command log', () => {
+    const sim = running();
+    const json = JSON.stringify(sim.exportTrace());
+    expect(json).not.toContain('op1234');
+    expect(json).toContain('"verified":true');
   });
 
-  it('PAUSE rule stops the line when a bin fills and START is refused until emptied', () => {
-    const s = new Simulation({ seed: 3, config: { laneCapacityA: 2, laneFullRule: 'PAUSE' }, classMix: { A: 1, B: 0, UNKNOWN: 0 } });
-    s.submit({ type: 'START' });
-    s.runUntil((x) => x.controller.state === 'IDLE' && x.controller.stopReason === 'LANE_FULL_PAUSE', 60_000);
-    expect(s.controller.state).toBe('IDLE');
-    expect(s.submit({ type: 'START' }).accepted).toBe(false);
-    s.submit({ type: 'EMPTY_BIN', lane: 'A' });
-    s.runFor(100);
-    s.submit({ type: 'ACKNOWLEDGE_ALARM' });
-    s.runFor(100);
-    expect(s.submit({ type: 'START' }).accepted).toBe(true);
+  it('replays to the same logical hash', () => {
+    const sim = running(77);
+    sim.submit({ type: 'INJECT_FAULT', fault: 'CAP_MISSING' }, 'TEST');
+    sim.runFor(12_000);
+    const file = sim.exportTrace();
+    expect(Simulation.replay(file).logicalHash).toBe(file.logicalHash);
   });
 
-  it('ambiguous product goes to reject with ALM-010 and does not trip', () => {
-    const s = new Simulation({ seed: 11, config: { targetCount: 1 } });
-    s.submit({ type: 'INJECT_FAULT', fault: 'AMBIGUOUS_NEXT' });
-    s.submit({ type: 'START' });
-    s.runUntil((x) => x.controller.state === 'IDLE' && x.controller.stopReason === 'BATCH_COMPLETE', 40_000);
-    const snap = s.snapshot();
-    expect(snap.counters.rejected).toBe(1);
-    expect(snap.counters.ambiguous).toBe(1);
-    expect(snap.activeAlarmIds).toContain('ALM-010');
-    expect(s.trace.some((e) => e.kind === 'STATE' && e.message.includes('FAULT'))).toBe(false);
+  it('audit chain stays valid across a run', () => {
+    const sim = running();
+    sim.runFor(5000);
+    sim.submit({ type: 'STOP' });
+    sim.runFor(3000);
+    expect(sim.gmp.verifyChain()).toEqual({ ok: true, brokenAt: null });
   });
 
-  it('exit sensor chatter does not double count (FR-009)', () => {
-    const s = new Simulation({ seed: 12, config: { targetCount: 5 }, classMix: { A: 1, B: 0, UNKNOWN: 0 } });
-    s.submit({ type: 'INJECT_FAULT', fault: 'EXIT_A_CHATTER' });
-    s.submit({ type: 'START' });
-    s.runUntil((x) => x.controller.state === 'IDLE' && x.controller.stopReason === 'BATCH_COMPLETE', 80_000);
-    s.runFor(2000); // gravity lane delivers the last item into the bin
-    const snap = s.snapshot();
-    expect(snap.counters.acceptedA).toBe(5);
-    expect(snap.plant.bins.A).toBe(5);
-    expect(snap.counters.untrackedExits).toBe(0);
+  it('snapshot is serialisable and carries GMP data', () => {
+    const s = running().snapshot();
+    expect(() => JSON.stringify(s)).not.toThrow();
+    expect(s.gmp.session?.username).toBe('op1');
+    expect(s.gmp.batch?.batchNo).toBe('S-1');
+    expect(s.register.length).toBe(7);
   });
 
-  it('every scripted scenario runs without exceptions', () => {
-    for (const scn of SCENARIOS) {
-      const s = new Simulation({ seed: scn.seed, config: scn.config, classMix: scn.classMix });
-      for (const st of scn.script) {
-        s.runFor(st.atMs - s.timeMs);
-        s.submit(st.command, 'SCENARIO');
+  it('every demo scenario script is accepted by the command validator', () => {
+    for (const sc of SCENARIOS) {
+      const sim = new Simulation({ seed: sc.seed });
+      for (const st of sc.script) {
+        sim.runUntil((x) => x.timeMs >= st.atMs, st.atMs + 100);
+        const r = sim.submit(st.command, 'SCENARIO');
+        expect(r.type, `${sc.id} ${st.note}`).not.toBe('INVALID');
       }
-      s.runFor(5000);
-      expect(s.tick).toBeGreaterThan(0);
     }
   });
 });

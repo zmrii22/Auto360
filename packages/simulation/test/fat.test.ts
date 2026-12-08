@@ -1,13 +1,13 @@
 /**
- * Runs all 18 virtual FAT scenarios as automated tests. A scenario passes
+ * Runs every virtual FAT scenario as an automated test. A scenario passes
  * only when every one of its recorded assertions passed.
  */
 import { describe, expect, it } from 'vitest';
 import { FAT_SCENARIOS, runFatScenario } from '../src/index.ts';
 
 describe('Virtual FAT (simulation only)', () => {
-  it('defines all 18 scenarios from the specification', () => {
-    expect(FAT_SCENARIOS.map((s) => s.id)).toEqual(Array.from({ length: 18 }, (_, i) => `FAT-${String(i + 1).padStart(2, '0')}`));
+  it('defines 24 numbered scenarios', () => {
+    expect(FAT_SCENARIOS.map((s) => s.id)).toEqual(Array.from({ length: 24 }, (_, i) => `FAT-${String(i + 1).padStart(2, '0')}`));
   });
 
   for (const scn of FAT_SCENARIOS) {

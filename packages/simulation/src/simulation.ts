@@ -1,41 +1,48 @@
 /**
- * Single fixed-step update pipeline (spec Step 4):
+ * Single fixed-step pipeline:
  *
- *   commands (applied between ticks) → plant.sense() → controller.scan()
- *   → link (heartbeat / fail-safe) → plant.actuate() → trace
+ *   commands (between ticks) → plant.sense() → controller.scan()
+ *   → plant.actuate() → gmp.tick() → trace
  *
- * There is exactly one writer per state variable and one order of
- * evaluation, so there are no circular updates and no render-rate effects.
+ * Commands are routed by layer: machine commands pass the GMP role check
+ * and then go to the controller; GMP commands (login, batch, signature)
+ * stay in the GMP layer; plant commands act on the simulated machine.
+ * Every command is audited. Passwords never reach the trace: LOGIN and
+ * SIGN_BATCH are recorded with the password redacted and the verification
+ * result attached, and replay trusts that recorded result.
  */
 import {
-  DEFAULT_CONFIG,
-  FAULT_KINDS,
-  SIMULATION_ONLY_COMMANDS,
+  DEFAULT_SETPOINTS,
+  RECIPES,
   TIMING,
+  commandLayer,
+  describeCommand,
   safeOutputs,
   validateCommand,
   type Command,
   type CommandBody,
   type CommandOrigin,
   type CommandResult,
-  type FaultKind,
   type InputImage,
   type IoTag,
-  type MachineConfig,
   type OutputImage,
+  type Recipe,
+  type Setpoints,
   type SimSnapshot,
   type TraceEvent,
   type TraceKind,
 } from '@autoline/contracts';
 import { VirtualController } from '@autoline/controller';
-import { DEFAULT_CLASS_MIX, Plant, type ClassMix } from '@autoline/mechanics';
+import { Plant } from '@autoline/mechanics';
+import { GmpLayer } from './gmp.ts';
 import { fnv1a } from './hash.ts';
 
 export interface SimulationOptions {
   seed: number;
-  config?: Partial<MachineConfig>;
-  classMix?: ClassMix;
+  setpoints?: Partial<Setpoints>;
   traceLimit?: number;
+  /** Replay mode: trust the recorded verification result of LOGIN / SIGN_BATCH. */
+  replay?: boolean;
 }
 
 export interface RecordedCommand {
@@ -45,12 +52,11 @@ export interface RecordedCommand {
 }
 
 export interface TraceFile {
-  format: 'autoline360-trace';
+  format: 'olf4-trace';
   version: 1;
   disclaimer: string;
   seed: number;
-  config: MachineConfig;
-  classMix: ClassMix;
+  setpoints: Setpoints;
   ticks: number;
   tickMs: number;
   commands: RecordedCommand[];
@@ -59,17 +65,18 @@ export interface TraceFile {
   finalCounters: SimSnapshot['counters'];
 }
 
-const LOGICAL_KINDS: ReadonlySet<TraceKind> = new Set(['STATE', 'ALARM', 'COUNT', 'TRACK', 'REJECTED', 'MODE']);
+const LOGICAL_KINDS: ReadonlySet<TraceKind> = new Set<TraceKind>(['STATE', 'ALARM', 'COUNT', 'REJECT', 'WEIGHT', 'BATCH', 'REJECTED', 'MODE', 'CYCLE']);
+const REDACTED = '***';
 
 export class Simulation {
   readonly seed: number;
-  readonly classMix: ClassMix;
-  readonly initialConfig: MachineConfig;
+  readonly initialSetpoints: Setpoints;
   readonly controller: VirtualController;
   readonly plant: Plant;
+  readonly gmp: GmpLayer;
+  readonly replayMode: boolean;
   tick = 0;
   timeMs = 0;
-  linkDown = false;
   private events: TraceEvent[] = [];
   private seq = 0;
   private cmdSeq = 0;
@@ -80,16 +87,22 @@ export class Simulation {
   private traceLimit: number;
   private logicalAcc = 0x811c9dc5;
   private listeners = new Set<(e: TraceEvent) => void>();
+  /** Product in the machine; the plant keeps the last recipe after a batch ends. */
+  private productRecipe: Recipe = RECIPES['R-100'];
 
   constructor(opts: SimulationOptions) {
     this.seed = opts.seed >>> 0;
-    this.classMix = opts.classMix ?? DEFAULT_CLASS_MIX;
-    this.initialConfig = { ...DEFAULT_CONFIG, ...opts.config };
-    this.controller = new VirtualController(this.initialConfig);
-    this.plant = new Plant(this.seed, () => this.controller.config, this.classMix);
+    this.replayMode = opts.replay ?? false;
+    this.initialSetpoints = { ...DEFAULT_SETPOINTS, ...opts.setpoints };
+    this.controller = new VirtualController(this.initialSetpoints);
+    this.plant = new Plant(this.seed, () => {
+      if (this.controller.batch) this.productRecipe = this.controller.batch.recipe;
+      return this.productRecipe;
+    });
+    this.gmp = new GmpLayer(this.controller, (k, m, d) => this.record(k, m, d));
     this.traceLimit = opts.traceLimit ?? 200_000;
     this.lastInputs = this.plant.sense();
-    this.record('STATE', `Simulation initialised (seed ${this.seed}). SIMULATED MACHINE: not connected to industrial hardware`, { seed: this.seed });
+    this.record('STATE', `Simulation initialised (seed ${this.seed}). SIMULATED MACHINE: not connected to any equipment`, { seed: this.seed });
   }
 
   // ---------------------------------------------------------------- commands
@@ -108,9 +121,36 @@ export class Simulation {
       return { commandId: id, type: 'INVALID', accepted: false, reason: v.error, atMs: this.timeMs };
     }
     const cmd = v.command;
-    const result = SIMULATION_ONLY_COMMANDS.has(cmd.type) ? this.applyPlantCommand(cmd) : this.controller.applyCommand(cmd, this.timeMs);
-    this.commandLog.push({ tick: this.tick, command: cmd, result });
-    this.record('COMMAND', `${cmd.origin} ${describe(cmd)} → ${result.accepted ? 'accepted' : 'REJECTED'}${result.reason ? `: ${result.reason}` : ''}`, {
+    const layer = commandLayer(cmd.type);
+    let result: CommandResult;
+    let stored: Command = cmd;
+
+    if (layer === 'gmp') {
+      if (cmd.type === 'LOGIN' || cmd.type === 'SIGN_BATCH') {
+        const verified = this.replayMode && cmd.verified !== undefined ? cmd.verified : this.gmp.checkPassword(cmd.username, cmd.password);
+        result = this.gmp.handle(cmd, this.timeMs, this.replayMode);
+        stored = { ...cmd, password: REDACTED, verified };
+      } else result = this.gmp.handle(cmd, this.timeMs, this.replayMode);
+      if (result.accepted) this.gmp.touch(this.timeMs);
+    } else if (layer === 'machine') {
+      const auth = this.gmp.authorize(cmd);
+      if (!auth.ok) {
+        result = { commandId: cmd.id, type: cmd.type, accepted: false, reason: auth.reason, atMs: this.timeMs };
+        this.record('REJECTED', `${describeCommand(cmd)} denied: ${auth.reason}`);
+        this.gmp.recordMachine(cmd, result, true);
+      } else {
+        const old = cmd.type === 'SET_PARAM' ? this.controller.setpoints[cmd.key] : undefined;
+        result = this.controller.applyCommand(cmd, this.timeMs);
+        this.gmp.recordMachine(cmd, result, false, old);
+        this.gmp.touch(this.timeMs);
+      }
+    } else {
+      result = this.applyPlantCommand(cmd);
+      this.gmp.recordPlant(cmd, result);
+    }
+
+    this.commandLog.push({ tick: this.tick, command: stored, result });
+    this.record('COMMAND', `${cmd.origin} ${describeCommand(cmd)} → ${result.accepted ? 'accepted' : 'REJECTED'}${result.reason ? `: ${result.reason}` : ''}`, {
       command: cmd.type,
       accepted: result.accepted,
     });
@@ -120,34 +160,24 @@ export class Simulation {
 
   private applyPlantCommand(cmd: Command): CommandResult {
     const base = { commandId: cmd.id, type: cmd.type, atMs: this.timeMs };
-    let r: { accepted: true; note?: string | undefined } | { accepted: false; reason: string };
+    let r: { accepted: true; note?: string } | { accepted: false; reason: string };
     switch (cmd.type) {
       case 'INJECT_FAULT':
-        if (cmd.fault === 'BRIDGE_TIMEOUT') {
-          r = this.linkDown ? { accepted: false, reason: 'link already down' } : { accepted: true };
-          this.linkDown = true;
-        } else r = this.plant.inject(cmd.fault);
+        r = this.plant.inject(cmd.fault);
         break;
       case 'CLEAR_FAULT':
-        if (cmd.fault === 'BRIDGE_TIMEOUT') {
-          r = this.linkDown ? { accepted: true } : { accepted: false, reason: 'link is healthy' };
-          this.linkDown = false;
-        } else r = this.plant.clear(cmd.fault);
-        break;
-      case 'FEED_ONE_PRODUCT':
-        r = this.plant.feedOne(cmd.productClass);
-        break;
-      case 'EMPTY_BIN':
-        r = this.plant.emptyBin(cmd.lane);
-        break;
-      case 'CLEAR_LINE':
-        r = this.plant.clearLine();
+        r = this.plant.clear(cmd.fault);
         break;
       case 'HOLD_PUSHBUTTON':
         r = this.plant.holdButton(cmd.button, cmd.durationMs);
         break;
+      case 'REMOVE_BOTTLES': {
+        const st = this.controller.state;
+        r = st === 'STOPPED' || st === 'ABORTED' || st === 'IDLE' || st === 'COMPLETE' || st === 'HELD' ? this.plant.removeBottles() : { accepted: false, reason: `machine must be at rest (now ${st})` };
+        break;
+      }
       default:
-        r = { accepted: false, reason: 'not a simulation command' };
+        r = { accepted: false, reason: 'not a plant command' };
     }
     return r.accepted ? { ...base, accepted: true, ...(r.note ? { reason: r.note } : {}) } : { ...base, accepted: false, reason: r.reason };
   }
@@ -157,12 +187,11 @@ export class Simulation {
   step(): void {
     const dt = TIMING.tickMs;
     const inputs = this.plant.sense();
-    if (!this.linkDown) this.controller.heartbeat(this.timeMs);
     const outputs = this.controller.scan(inputs, dt, this.timeMs);
-    // Link loss: the I/O never receives the new image, so it falls back to safe defaults.
-    this.plant.actuate(this.linkDown ? safeOutputs() : outputs, dt);
+    this.plant.actuate(outputs, dt);
     this.trackTransitions(inputs, outputs);
     this.flushSubEvents();
+    this.gmp.tick(this.timeMs);
     this.tick += 1;
     this.timeMs += dt;
   }
@@ -186,37 +215,39 @@ export class Simulation {
 
   snapshot(): SimSnapshot {
     const c = this.controller;
-    const plant = this.plant.snapshot(this.activeFaults());
     const alarms = c.alarms.list();
     return {
       source: 'TS_SIMULATOR',
       seed: this.seed,
       tick: this.tick,
       simulationTimeMs: this.timeMs,
-      machineState: c.state,
+      state: c.state,
       stateEnteredMs: c.stateEnteredMs,
       mode: c.mode,
+      step: c.step,
+      stepEnteredMs: c.stepEnteredMs,
+      stations: c.stationStatus(),
+      lastCycleMs: c.lastCycleMs,
       inputs: { ...this.lastInputs },
       outputs: { ...this.lastOutputs },
-      counters: { ...c.tracker.counters },
+      register: c.register.map((g) => g.map((r) => (r ? { ...r } : null))),
+      counters: structuredClone(c.counters),
+      pendingGood: c.pendingGood,
+      nozzles: structuredClone(c.nozzles),
+      weightLog: [...c.weightLog],
+      batch: c.batch ? { ...c.batch } : null,
+      setpoints: { ...c.setpoints },
       activeAlarmIds: alarms.map((a) => a.id),
       alarms,
-      connection: { connected: c.connected, lastHeartbeatMs: c.lastHeartbeatMs, link: 'IN_PROCESS' },
-      productPositions: plant.products.map((p) => ({ id: p.id, x: p.x, lane: p.lane })),
-      tracking: c.tracker.slots.map((s) => ({ ...s })),
-      plant,
-      config: { ...c.config },
       permissives: { ...c.permissives },
+      lineClearancePending: c.lineClearancePending,
+      hmiSessionActive: c.hmiSessionActive,
+      oee: c.oee(),
+      plant: this.plant.snapshot(),
+      gmp: this.gmp.snapshot(),
       lastTransitionMs: { ...this.lastTransition },
       lastEventSequence: this.seq,
-      uptimeMs: c.uptimeMs,
-      downtimeMs: c.downtimeMs,
-      faultReason: c.faultReason,
     };
-  }
-
-  activeFaults(): FaultKind[] {
-    return FAULT_KINDS.filter((f) => (f === 'BRIDGE_TIMEOUT' ? this.linkDown : this.plant.hasFault(f)));
   }
 
   // ------------------------------------------------------------------- trace
@@ -229,7 +260,7 @@ export class Simulation {
     return this.commandLog;
   }
 
-  /** Fingerprint of the logical event stream (states, alarms, tracking, counts). */
+  /** Fingerprint of the logical event stream (states, alarms, counts, rejects, weights). */
   get logicalHash(): string {
     return (this.logicalAcc >>> 0).toString(16).padStart(8, '0');
   }
@@ -241,25 +272,24 @@ export class Simulation {
 
   exportTrace(): TraceFile {
     return {
-      format: 'autoline360-trace',
+      format: 'olf4-trace',
       version: 1,
-      disclaimer: 'Virtual simulation trace. Not evidence of PLC runtime or live-equipment behaviour.',
+      disclaimer: 'Virtual simulation trace. Not evidence of PLC runtime or live-equipment behaviour. Passwords are redacted.',
       seed: this.seed,
-      config: { ...this.initialConfig },
-      classMix: { ...this.classMix },
+      setpoints: { ...this.initialSetpoints },
       ticks: this.tick,
       tickMs: TIMING.tickMs,
       commands: this.commandLog.map((c) => ({ ...c })),
       events: [...this.events],
       logicalHash: this.logicalHash,
-      finalCounters: { ...this.controller.tracker.counters },
+      finalCounters: structuredClone(this.controller.counters),
     };
   }
 
-  /** Deterministic replay of a trace file (FR-016, FAT-16). */
+  /** Deterministic replay of a trace file. */
   static replay(file: TraceFile, untilTick = file.ticks): Simulation {
-    if (file.format !== 'autoline360-trace' || file.version !== 1) throw new Error('Unsupported trace format');
-    const sim = new Simulation({ seed: file.seed, config: file.config, classMix: file.classMix });
+    if (file.format !== 'olf4-trace' || file.version !== 1) throw new Error('Unsupported trace format');
+    const sim = new Simulation({ seed: file.seed, setpoints: file.setpoints, replay: true });
     const byTick = new Map<number, Command[]>();
     for (const rc of file.commands) {
       const list = byTick.get(rc.tick) ?? [];
@@ -289,7 +319,10 @@ export class Simulation {
 
   private flushSubEvents(): void {
     for (const e of this.plant.drainEvents()) this.record(e.kind, e.message, e.data);
-    for (const e of this.controller.drainEvents()) this.record(e.kind, e.message, e.data);
+    for (const e of this.controller.drainEvents()) {
+      this.record(e.kind, e.message, e.data);
+      this.gmp.onEvent(e.kind, e.data, this.timeMs, e.message);
+    }
   }
 
   private record(kind: TraceKind, message: string, data?: TraceEvent['data']): void {
@@ -301,33 +334,5 @@ export class Simulation {
       this.logicalAcc = Math.imul(this.logicalAcc ^ parseInt(h, 16), 0x01000193);
     }
     for (const fn of this.listeners) fn(ev);
-  }
-}
-
-function describe(cmd: Command): string {
-  switch (cmd.type) {
-    case 'SET_SPEED':
-    case 'SET_TARGET':
-    case 'SET_FEED_INTERVAL':
-      return `${cmd.type}(${cmd.value})`;
-    case 'SET_LANE_CAPACITY':
-      return `${cmd.type}(${cmd.lane}, ${cmd.value})`;
-    case 'SET_LANE_FULL_RULE':
-      return `${cmd.type}(${cmd.rule})`;
-    case 'INJECT_FAULT':
-    case 'CLEAR_FAULT':
-      return `${cmd.type}(${cmd.fault})`;
-    case 'FEED_ONE_PRODUCT':
-      return `${cmd.type}(${cmd.productClass ?? 'random'})`;
-    case 'EMPTY_BIN':
-      return `${cmd.type}(${cmd.lane})`;
-    case 'HOLD_PUSHBUTTON':
-      return `${cmd.type}(${cmd.button}, ${cmd.durationMs} ms)`;
-    case 'JOG_CONVEYOR':
-      return `${cmd.type}(${cmd.durationMs} ms)`;
-    case 'ACKNOWLEDGE_ALARM':
-      return `${cmd.type}(${cmd.alarmId ?? 'all'})`;
-    default:
-      return cmd.type;
   }
 }

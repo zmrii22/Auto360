@@ -1,11 +1,22 @@
 /**
- * Virtual FAT runner (spec §14). Each scenario builds its own seeded
- * Simulation, drives it with commands and records assertions. A scenario
- * is PASS only if every assertion passed. Results are labelled VIRTUAL:
- * they are not live-equipment FAT or SAT evidence.
+ * Virtual FAT runner. Each scenario builds its own seeded Simulation,
+ * drives it with commands and records assertions. A scenario is PASS only
+ * if every assertion passed. Results are labelled VIRTUAL: they are not
+ * live-equipment FAT or SAT evidence and say nothing about a real PLC.
  */
-import { csvEscape, type CommandBody, type MachineConfig, type MachineState, type SimSnapshot } from '@autoline/contracts';
-import type { ClassMix } from '@autoline/mechanics';
+import {
+  HEAD_LIST,
+  RECIPES,
+  csvEscape,
+  nominalNetG,
+  tagN,
+  type CommandBody,
+  type CommandResult,
+  type PackMLState,
+  type RecipeId,
+  type Setpoints,
+  type SimSnapshot,
+} from '@autoline/contracts';
 import { fnv1a } from './hash.ts';
 import { Simulation } from './simulation.ts';
 
@@ -40,6 +51,8 @@ export interface FatScenario {
   precondition: string;
   steps: string[];
   expected: string;
+  seed: number;
+  setpoints?: Partial<Setpoints>;
   run: (ctx: FatContext) => void;
 }
 
@@ -48,19 +61,23 @@ export class FatContext {
   readonly assertions: FatAssertion[] = [];
   readonly notes: string[] = [];
 
-  constructor(seed: number, config?: Partial<MachineConfig>, classMix?: ClassMix) {
-    this.sim = new Simulation({ seed, ...(config ? { config } : {}), ...(classMix ? { classMix } : {}) });
+  constructor(seed: number, setpoints?: Partial<Setpoints>) {
+    this.sim = new Simulation({ seed, ...(setpoints ? { setpoints } : {}) });
   }
 
   get s(): SimSnapshot {
     return this.sim.snapshot();
   }
 
-  get state(): MachineState {
+  get state(): PackMLState {
     return this.sim.controller.state;
   }
 
-  cmd(body: CommandBody) {
+  get k() {
+    return this.sim.controller.counters;
+  }
+
+  cmd(body: CommandBody): CommandResult {
     return this.sim.submit(body, 'FAT');
   }
 
@@ -72,7 +89,7 @@ export class FatContext {
     return this.sim.runUntil(pred, timeoutMs);
   }
 
-  untilState(state: MachineState, timeoutMs: number): boolean {
+  untilState(state: PackMLState, timeoutMs: number): boolean {
     return this.sim.runUntil((s) => s.controller.state === state, timeoutMs);
   }
 
@@ -85,10 +102,27 @@ export class FatContext {
     this.notes.push(text);
   }
 
+
+  /** Login as op1, create a batch, RESET to IDLE. */
+  prepare(batchNo: string, recipeId: RecipeId = 'R-100', target = 0): boolean {
+    const a = this.cmd({ type: 'LOGIN', username: 'op1', password: 'op1234' }).accepted;
+    const b = this.cmd({ type: 'CREATE_BATCH', batchNo, recipeId, target }).accepted;
+    const c = this.cmd({ type: 'RESET' }).accepted;
+    return a && b && c && this.untilState('IDLE', 2000);
+  }
+
+  start(): boolean {
+    return this.cmd({ type: 'START' }).accepted && this.untilState('EXECUTE', 2000);
+  }
+
+  /** Run until n more good bottles have been confirmed. */
+  produce(n: number, timeoutMs = 300_000): boolean {
+    const target = this.k.good + n;
+    return this.until((s) => s.controller.counters.good >= target, timeoutMs);
+  }
+
   transitions(): Array<{ from: string; to: string; tMs: number }> {
-    return this.sim.trace
-      .filter((e) => e.kind === 'STATE' && e.data && 'from' in e.data)
-      .map((e) => ({ from: String(e.data!.from), to: String(e.data!.to), tMs: e.tMs }));
+    return this.sim.trace.filter((e) => e.kind === 'STATE' && e.data && 'from' in e.data).map((e) => ({ from: String(e.data!.from), to: String(e.data!.to), tMs: e.tMs }));
   }
 
   stateSequence(): string[] {
@@ -96,453 +130,654 @@ export class FatContext {
     return t.length ? [t[0]!.from, ...t.map((x) => x.to)] : [this.state];
   }
 
-  safeOutputsNow(): boolean {
-    const o = this.sim.snapshot().outputs;
-    return !o.DO_ConveyorRun && !o.DO_FeederEnable && !o.DO_DivA_Extend && !o.DO_DivB_Extend && o.AO_SpeedRef === 0;
+  /** All motion and dosing outputs de-energised. */
+  motionSafe(): boolean {
+    const o = this.sim.controller.outputs;
+    return !o.DO_IndexStart && !o.DO_NozzleDive && !o.DO_CapperDown && !o.DO_CapperSpin && !o.DO_InfeedEnable && HEAD_LIST.every((h) => !o[tagN('DO_PumpDose', h)] && !o[tagN('DO_RejectPush', h)]);
+  }
+
+  /** Full recovery after an abort: ack, CLEAR, line clearance, RESET. */
+  recoverFromAbort(): boolean {
+    this.cmd({ type: 'ACKNOWLEDGE_ALARM' });
+    const clear = this.cmd({ type: 'CLEAR' }).accepted && this.untilState('STOPPED', 1000);
+    this.cmd({ type: 'REMOVE_BOTTLES' });
+    this.runFor(200);
+    if (this.sim.controller.lineClearancePending) this.cmd({ type: 'CONFIRM_LINE_CLEARANCE' });
+    const reset = this.cmd({ type: 'RESET' }).accepted && this.untilState('IDLE', 6000);
+    return clear && reset;
+  }
+
+  reconciliation() {
+    const k = this.k;
+    const inMachine = this.sim.controller.inMachine;
+    return { ...k, inMachine, unaccounted: k.loaded - (k.good + k.rejected + k.cleared + inMachine) };
   }
 }
 
-const ONLY_A: ClassMix = { A: 1, B: 0, UNKNOWN: 0 };
-const ONLY_B: ClassMix = { A: 0, B: 1, UNKNOWN: 0 };
-const ONLY_UNKNOWN: ClassMix = { A: 0, B: 0, UNKNOWN: 1 };
-
-function startRunning(c: FatContext): boolean {
-  c.cmd({ type: 'START' });
-  return c.untilState('RUNNING', 4000);
-}
-
-function singleProductSort(c: FatContext, lane: 'A' | 'B' | 'REJECT'): void {
-  c.expect('Machine reaches RUNNING', startRunning(c));
-  const done = c.until((s) => {
-    const k = s.controller.tracker.counters;
-    return k.acceptedA + k.acceptedB + k.rejected >= 1 && s.controller.state === 'IDLE';
-  }, 40_000);
-  c.runFor(2000);
-  const k = c.s.counters;
-  const bins = c.s.plant.bins;
-  c.expect('Batch of 1 completes and machine returns to IDLE', done, `state ${c.state}`);
-  c.expect('Entry registered exactly one product', k.entered === 1, `entered=${k.entered}`);
-  c.expect(`Exactly one ${lane} confirmation`, (lane === 'A' ? k.acceptedA : lane === 'B' ? k.acceptedB : k.rejected) === 1, JSON.stringify(k));
-  c.expect('No other destination counted', k.acceptedA + k.acceptedB + k.rejected === 1, JSON.stringify(k));
-  c.expect(`Product physically in bin ${lane}`, bins[lane] === 1, JSON.stringify(bins));
-  c.expect('No untracked exits / duplicate counts', k.untrackedExits === 0);
-  const countEvents = c.sim.trace.filter((e) => e.kind === 'COUNT').length;
-  c.expect('Exactly one COUNT event in trace', countEvents === 1, `COUNT events=${countEvents}`);
-}
+const cpk = (mean: number, sd: number, lo: number, hi: number): number => (sd > 0 ? Math.min(hi - mean, mean - lo) / (3 * sd) : Infinity);
 
 export const FAT_SCENARIOS: readonly FatScenario[] = [
   {
     id: 'FAT-01',
-    title: 'Healthy start',
-    requirement: 'FR-002',
-    precondition: 'IDLE, AUTO, all permissives healthy',
-    steps: ['Press START once'],
-    expected: 'PRECHECK then RUNNING; feeder and conveyor enabled',
+    title: 'Reset to IDLE',
+    requirement: 'URS-01 PackML state model',
+    precondition: 'Power-up, STOPPED, operator logged in',
+    steps: ['Log in as operator', 'Press RESET'],
+    expected: 'STOPPED → RESETTING → IDLE within 1 s; machine homed; amber light while resetting',
+    seed: 101,
     run: (c) => {
-      c.expect('Initial state IDLE', c.state === 'IDLE');
-      const r = c.cmd({ type: 'START' });
-      c.expect('START accepted', r.accepted, r.reason ?? '');
-      c.runFor(40);
-      c.expect('Enters PRECHECK', c.state === 'PRECHECK', c.state);
-      c.expect('Reaches RUNNING within 3 s', c.untilState('RUNNING', 3000));
-      c.runFor(40);
-      const o = c.s.outputs;
-      c.expect('DO_ConveyorRun TRUE', o.DO_ConveyorRun);
-      c.expect('DO_FeederEnable TRUE', o.DO_FeederEnable);
-      c.expect('AO_SpeedRef = setpoint', o.AO_SpeedRef === c.s.config.speedSetpoint, `${o.AO_SpeedRef}`);
-      c.expect('Green beacon on', o.DO_LampGreen);
-      c.runFor(2000);
-      c.expect('Belt speed feedback ramps up', c.s.inputs.AI_ActualSpeed > 0.3, `${c.s.inputs.AI_ActualSpeed} m/s`);
+      c.expect('Power-up state is STOPPED', c.state === 'STOPPED', c.state);
+      c.cmd({ type: 'LOGIN', username: 'op1', password: 'op1234' });
+      c.expect('RESET accepted', c.cmd({ type: 'RESET' }).accepted);
+      c.runFor(100);
+      c.expect('RESETTING with amber light', c.state === 'RESETTING' && c.sim.controller.outputs.DO_LampAmber, c.state);
+      c.expect('IDLE within 1 s', c.untilState('IDLE', 1000), c.state);
+      const i = c.s.inputs;
+      c.expect('Machine homed (index in position, beam and capper up, pushers home)', i.DI_IndexInPosition && i.DI_NozzleBeamUp && i.DI_CapperUp && i.DI_RejectPushersHome);
+      c.expect('No alarms', c.s.alarms.length === 0, c.s.activeAlarmIds.join(','));
     },
   },
   {
     id: 'FAT-02',
-    title: 'Normal stop',
-    requirement: 'FR-003',
-    precondition: 'RUNNING with products in flight',
-    steps: ['START', 'Run 8 s', 'Press STOP'],
-    expected: 'Feeder disables, simulated controlled stop, returns IDLE',
+    title: 'Start needs an operator and a batch',
+    requirement: 'URS-12 Access control · URS-14 Batch control',
+    precondition: 'IDLE, nobody logged in',
+    steps: ['START without login', 'Log in, START without batch', 'Create batch, START', 'Log out, STOP'],
+    expected: 'START denied without a session and without a batch; accepted with both; STOP works without a session',
+    seed: 202,
     run: (c) => {
-      c.expect('Running', startRunning(c));
-      c.runFor(8000);
-      c.cmd({ type: 'STOP' });
-      c.runFor(20);
-      c.expect('Enters STOPPING', c.state === 'STOPPING', c.state);
-      c.expect('Feeder disabled immediately', !c.s.outputs.DO_FeederEnable);
-      c.expect('Speed reference ramps to zero', c.s.outputs.AO_SpeedRef === 0);
-      c.expect('Returns to IDLE within 3 s', c.untilState('IDLE', 3000));
-      c.expect('Belt at standstill', c.s.inputs.AI_ActualSpeed === 0, `${c.s.inputs.AI_ActualSpeed}`);
+      c.cmd({ type: 'LOGIN', username: 'op1', password: 'op1234' });
+      c.cmd({ type: 'RESET' });
+      c.untilState('IDLE', 1500);
+      c.cmd({ type: 'LOGOUT' });
+      const r1 = c.cmd({ type: 'START' });
+      c.expect('START denied with no session', !r1.accepted && /log in/.test(r1.reason ?? ''), r1.reason);
+      c.expect('Denial written to the audit trail', c.sim.gmp.auditTrail.some((a) => a.outcome === 'DENIED' && a.detail.startsWith('START')));
+      c.cmd({ type: 'LOGIN', username: 'op1', password: 'op1234' });
+      const r2 = c.cmd({ type: 'START' });
+      c.expect('START refused with no batch', !r2.accepted && /batch/.test(r2.reason ?? ''), r2.reason);
+      c.cmd({ type: 'CREATE_BATCH', batchNo: 'T-02', recipeId: 'R-100', target: 0 });
+      c.expect('START accepted with session and batch', c.start(), c.state);
       c.runFor(3000);
-      c.expect('Stays IDLE (no restart)', c.state === 'IDLE');
+      c.cmd({ type: 'LOGOUT' });
+      const r3 = c.cmd({ type: 'STOP' });
+      c.expect('STOP accepted without a session', r3.accepted, r3.reason);
+      c.expect('Machine reaches STOPPED', c.untilState('STOPPED', 4000), c.state);
     },
   },
   {
     id: 'FAT-03',
-    title: 'Class A sorting',
-    requirement: 'FR-007, FR-008, FR-009',
-    precondition: 'Batch target 1, feeder producing class A',
-    steps: ['START', 'Wait for batch complete'],
-    expected: 'One confirmed A and zero duplicate counts',
-    run: (c) => singleProductSort(c, 'A'),
+    title: 'Healthy start and rated output',
+    requirement: 'URS-02 Throughput',
+    precondition: 'IDLE, batch R-100 loaded, cycle limit 40/min',
+    steps: ['START', 'Run 60 s'],
+    expected: 'STARTING 600 ms then EXECUTE; 160 bottles/min ±5 % at steady state; green light; no alarms',
+    seed: 303,
+    run: (c) => {
+      c.prepare('T-03');
+      c.cmd({ type: 'START' });
+      c.runFor(100);
+      c.expect('STARTING first', c.state === 'STARTING', c.state);
+      c.expect('EXECUTE after the start checks', c.untilState('EXECUTE', 1000), c.state);
+      c.runFor(15_000);
+      const g0 = c.k.good + c.k.rejected;
+      c.runFor(30_000);
+      const rate = ((c.k.good + c.k.rejected - g0) / 30) * 60;
+      c.expect('Output 152…168 bottles/min', rate >= 152 && rate <= 168, `${rate.toFixed(1)} bpm`);
+      c.expect('Green light on, red off', c.sim.controller.outputs.DO_LampGreen && !c.sim.controller.outputs.DO_LampRed);
+      c.expect('No alarms', c.s.alarms.length === 0, c.s.activeAlarmIds.join(','));
+      c.expect('No rejects', c.k.rejected === 0, String(c.k.rejected));
+    },
   },
   {
     id: 'FAT-04',
-    title: 'Class B sorting',
-    requirement: 'FR-007, FR-008, FR-009',
-    precondition: 'Batch target 1, feeder producing class B',
-    steps: ['START', 'Wait for batch complete'],
-    expected: 'One confirmed B and zero duplicate counts',
-    run: (c) => singleProductSort(c, 'B'),
+    title: 'Fill accuracy over 200 bottles',
+    requirement: 'URS-03 Fill accuracy',
+    precondition: 'R-100 60 mL × 1.10 g/mL = 66.0 g, tolerance ±1.5 %',
+    steps: ['Run a 200-bottle batch with weight control on'],
+    expected: 'Every net weight within tolerance; each nozzle mean within ±0.5 %; Cpk ≥ 1.33 per nozzle',
+    seed: 404,
+    run: (c) => {
+      c.prepare('T-04', 'R-100', 200);
+      c.start();
+      c.expect('Batch completes', c.untilState('COMPLETE', 200_000), c.state);
+      const r = RECIPES['R-100'];
+      const nom = nominalNetG(r);
+      const lo = nom * (1 - r.tolerancePct / 100);
+      const hi = nom * (1 + r.tolerancePct / 100);
+      c.expect('Zero weight rejects', c.k.rejectsByReason.UNDERFILL + c.k.rejectsByReason.OVERFILL === 0, JSON.stringify(c.k.rejectsByReason));
+      for (const n of c.sim.controller.nozzles) {
+        const sd = Math.sqrt(n.stats.m2 / Math.max(1, n.stats.n - 1));
+        const dev = ((n.stats.mean - nom) / nom) * 100;
+        c.expect(`Nozzle ${n.head}: mean within ±0.5 %`, Math.abs(dev) <= 0.5, `${n.stats.mean.toFixed(2)} g (${dev.toFixed(2)} %)`);
+        const k = cpk(n.stats.mean, sd, lo, hi);
+        c.expect(`Nozzle ${n.head}: Cpk ≥ 1.33`, k >= 1.33, `Cpk ${k.toFixed(2)}, SD ${sd.toFixed(3)} g, n ${n.stats.n}`);
+      }
+      c.expect('At least 200 good', c.k.good >= 200, String(c.k.good));
+    },
   },
   {
     id: 'FAT-05',
-    title: 'Unknown class',
-    requirement: 'FR-010',
-    precondition: 'Batch target 1, feeder producing unclassifiable product',
-    steps: ['START', 'Wait for batch complete'],
-    expected: 'Reject count increments once',
-    run: (c) => singleProductSort(c, 'REJECT'),
+    title: 'No bottle, no fill',
+    requirement: 'URS-04 No-bottle-no-fill',
+    precondition: 'Batch R-100, machine empty at start',
+    steps: ['Start with an empty machine', 'Watch every dose command for 40 bottles'],
+    expected: 'A pump is never commanded for an empty slot; no product spilled',
+    seed: 505,
+    run: (c) => {
+      c.prepare('T-05', 'R-100', 40);
+      c.cmd({ type: 'START' });
+      let violations = 0;
+      let doses = 0;
+      c.until((s) => {
+        const o = s.controller.outputs;
+        for (const h of HEAD_LIST) {
+          if (o[tagN('DO_PumpDose', h)]) {
+            doses += 1;
+            if (!s.controller.register[2]![h - 1]) violations += 1;
+          }
+        }
+        return s.controller.state === 'COMPLETE';
+      }, 120_000);
+      c.expect('Batch completes', c.state === 'COMPLETE', c.state);
+      c.expect('Pumps were commanded', doses > 0, `${doses} dose-scans`);
+      c.expect('Never dosed into an empty slot', violations === 0, `${violations} violations`);
+      c.expect('Empty slots skipped (start-up and run-out)', c.k.skippedDoses >= 8, `${c.k.skippedDoses} skipped`);
+      c.expect('Zero spill', c.s.plant.spilledMl === 0, `${c.s.plant.spilledMl.toFixed(2)} mL`);
+    },
   },
   {
     id: 'FAT-06',
-    title: '100 seeded items',
-    requirement: 'FR-006, FR-009, NFR-001',
-    precondition: 'Seed 4242, target 100, 0.6 m/s, 1.2 s feed interval',
-    steps: ['START', 'Run until batch complete and IDLE'],
-    expected: 'Count tally consistent; no duplicate exits',
+    title: 'Light bottle rejected at tare-in and not filled',
+    requirement: 'URS-05 Tare check',
+    precondition: 'EXECUTE, R-100 tare window 16.5…19.5 g',
+    steps: ['Inject one light bottle (80 % tare)'],
+    expected: 'Rejected TARE, never dosed, confirmed in the reject chute; weight statistics unaffected',
+    seed: 606,
     run: (c) => {
-      c.expect('Running', startRunning(c));
-      const done = c.until((s) => s.controller.state === 'IDLE' && s.controller.stopReason === 'BATCH_COMPLETE', 400_000);
-      c.runFor(2000);
-      const k = c.s.counters;
-      const spawned = c.sim.trace.filter((e) => e.kind === 'PLANT' && e.data && 'cls' in e.data);
-      const truth = { A: 0, B: 0, OTHER: 0 };
-      for (const e of spawned) {
-        const cls = e.data!.cls;
-        if (cls === 'A') truth.A++;
-        else if (cls === 'B') truth.B++;
-        else truth.OTHER++;
-      }
-      const ids = new Set(spawned.map((e) => String(e.data!.product)));
-      c.expect('Batch completes', done, `state=${c.state} t=${c.sim.timeMs} ms`);
-      c.expect('100 products released with unique IDs', spawned.length === 100 && ids.size === 100, `released=${spawned.length}, unique=${ids.size}`);
-      c.expect('100 entries registered', k.entered === 100, `entered=${k.entered}`);
-      c.expect('A + B + Reject = 100', k.acceptedA + k.acceptedB + k.rejected === 100, JSON.stringify(k));
-      c.expect('Accepted A equals true class A', k.acceptedA === truth.A, `A ${k.acceptedA} vs truth ${truth.A}`);
-      c.expect('Accepted B equals true class B', k.acceptedB === truth.B, `B ${k.acceptedB} vs truth ${truth.B}`);
-      c.expect('Rejects equal unknown products', k.rejected === truth.OTHER, `rej ${k.rejected} vs truth ${truth.OTHER}`);
-      const b = c.s.plant.bins;
-      c.expect('Bins match counters (physical = logical)', b.A === k.acceptedA && b.B === k.acceptedB && b.REJECT === k.rejected, JSON.stringify(b));
-      c.expect('No untracked exits or missed diverts', k.untrackedExits === 0 && k.missedDiverts === 0, JSON.stringify(k));
-      c.expect('No alarms raised', c.sim.trace.every((e) => e.kind !== 'ALARM'), '');
-      c.note(`Truth A/B/other = ${truth.A}/${truth.B}/${truth.OTHER}`);
+      c.prepare('T-06');
+      c.start();
+      c.runFor(5000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'BAD_TARE' });
+      let seen: { filled: boolean; doseMl: number | null } | null = null;
+      c.until((s) => {
+        for (let g = 3; g < 7; g++) for (const r of s.controller.register[g]!) if (r?.reject === 'TARE') seen = { filled: r.filled, doseMl: r.doseMl };
+        return seen !== null;
+      }, 20_000);
+      const rec = seen as { filled: boolean; doseMl: number | null } | null;
+      c.expect('Tare-rejected bottle passed the filler undosed', rec !== null && !rec.filled && rec.doseMl === null, JSON.stringify(rec));
+      const ok = c.until((s) => s.controller.counters.rejectsByReason.TARE === 1, 20_000);
+      c.expect('One TARE reject confirmed', ok, JSON.stringify(c.k.rejectsByReason));
+      const ev = c.sim.trace.find((e) => e.kind === 'REJECT' && e.data?.reason === 'TARE');
+      c.expect('Tare reject event names the bottle', !!ev, ev?.message ?? '');
+      c.expect('No other rejects', c.k.rejected === 1, String(c.k.rejected));
+      c.expect('Zero spill (pump not commanded for it)', c.s.plant.spilledMl === 0);
+      c.expect('Still in EXECUTE', c.state === 'EXECUTE', c.state);
     },
   },
   {
     id: 'FAT-07',
-    title: 'Conveyor jam',
-    requirement: 'FR-004, FR-014',
-    precondition: 'RUNNING with products on belt',
-    steps: ['START', 'Run 6 s', 'Inject JAM', 'Observe', 'Clear jam, ACK, RESET', 'Wait 4 s'],
-    expected: 'Fault ALM-005 and outputs disabled; no automatic restart',
+    title: 'Nozzle drift corrected by weight control',
+    requirement: 'URS-06 Closed-loop fill-weight control',
+    precondition: 'EXECUTE, R-200 100 mL, weight control on',
+    steps: ['Nozzle 3 drifts −4 %'],
+    expected: 'At most 3 underfill rejects; nozzle 3 correction settles near +4 %; no hold; later fills in tolerance',
+    seed: 707,
     run: (c) => {
-      c.expect('Running', startRunning(c));
-      c.runFor(6000);
-      c.cmd({ type: 'INJECT_FAULT', fault: 'JAM' });
-      c.expect('FAULT within 3 s', c.untilState('FAULT', 3000), c.state);
-      c.expect('ALM-005 raised', c.s.activeAlarmIds.includes('ALM-005'), c.s.activeAlarmIds.join(','));
-      c.expect('Simulated outputs at safe defaults', c.safeOutputsNow());
-      c.expect('Red beacon on', c.s.outputs.DO_LampRed);
-      c.runFor(1500);
-      c.expect('Jam cleared at standstill', c.cmd({ type: 'CLEAR_FAULT', fault: 'JAM' }).accepted);
-      c.cmd({ type: 'ACKNOWLEDGE_ALARM' });
-      const r = c.cmd({ type: 'RESET' });
-      c.expect('RESET accepted', r.accepted, r.reason ?? '');
-      c.runFor(100);
-      c.expect('Returns to IDLE', c.state === 'IDLE', c.state);
-      c.expect('Tracking purged on reset', c.s.tracking.length === 0, `${c.s.tracking.length} slots`);
-      c.runFor(4000);
-      c.expect('No automatic restart', c.state === 'IDLE' && !c.s.outputs.DO_ConveyorRun);
+      c.prepare('T-07', 'R-200');
+      c.start();
+      c.runFor(20_000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'NOZZLE_DRIFT' });
+      c.runFor(60_000);
+      const under = c.k.rejectsByReason.UNDERFILL;
+      c.expect('1 to 3 underfill rejects', under >= 1 && under <= 3, String(under));
+      const corr = c.sim.controller.nozzles[2]!.correction;
+      c.expect('Nozzle 3 correction 1.035…1.050', corr >= 1.035 && corr <= 1.05, corr.toFixed(4));
+      c.expect('No ALM-010 / ALM-011 hold', !c.sim.controller.alarms.has('ALM-010') && !c.sim.controller.alarms.has('ALM-011'));
+      const last = c.sim.controller.weightLog.filter((w) => w.head === 3).slice(-10);
+      c.expect('Last 10 nozzle-3 fills in tolerance', last.length === 10 && last.every((w) => w.ok), last.map((w) => w.netG).join(' '));
+      c.expect('Still in EXECUTE', c.state === 'EXECUTE', c.state);
     },
   },
   {
     id: 'FAT-08',
-    title: 'Drive fault',
-    requirement: 'FR-004, FR-005',
-    precondition: 'RUNNING',
-    steps: ['START', 'Run 4 s', 'Inject DRIVE_FAULT', 'Clear drive fault (no reset)'],
-    expected: 'ALM-003, outputs disabled, latched',
+    title: 'Missing and slanted caps rejected and verified',
+    requirement: 'URS-07 Cap inspection · URS-08 Reject verification',
+    precondition: 'EXECUTE, R-100',
+    steps: ['Next capping misses a cap', 'Later a cap goes on slanted'],
+    expected: 'CAP_TORQUE and CAP_VISION rejects, each confirmed by the reject chute sensor; neither reaches the outfeed',
+    seed: 808,
     run: (c) => {
-      c.expect('Running', startRunning(c));
-      c.runFor(4000);
-      c.cmd({ type: 'INJECT_FAULT', fault: 'DRIVE_FAULT' });
-      c.runFor(40);
-      c.expect('FAULT within 2 scans', c.state === 'FAULT', c.state);
-      c.expect('ALM-003 raised', c.s.activeAlarmIds.includes('ALM-003'));
-      c.expect('All motion outputs FALSE / 0', c.safeOutputsNow());
-      c.expect('Buzzer on while unacknowledged', c.s.outputs.DO_Buzzer);
-      c.cmd({ type: 'CLEAR_FAULT', fault: 'DRIVE_FAULT' });
-      c.runFor(2000);
-      c.expect('Fault remains latched after root cause clears', c.state === 'FAULT');
-      c.cmd({ type: 'ACKNOWLEDGE_ALARM' });
-      c.runFor(40);
-      c.expect('Buzzer silenced by ACK', !c.s.outputs.DO_Buzzer);
-      c.expect('Still FAULT after ACK alone', c.state === 'FAULT');
+      c.prepare('T-08');
+      c.start();
+      c.runFor(6000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'CAP_MISSING' });
+      c.until((s) => s.controller.counters.rejectsByReason.CAP_TORQUE === 1, 15_000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'CAP_SLANT' });
+      c.until((s) => s.controller.counters.rejectsByReason.CAP_VISION === 1, 15_000);
+      c.runFor(3000);
+      c.expect('One CAP_TORQUE reject confirmed', c.k.rejectsByReason.CAP_TORQUE === 1, JSON.stringify(c.k.rejectsByReason));
+      c.expect('One CAP_VISION reject confirmed', c.k.rejectsByReason.CAP_VISION === 1, JSON.stringify(c.k.rejectsByReason));
+      c.expect('Plant: 2 bottles in the reject tray', c.s.plant.totals.toReject === 2, String(c.s.plant.totals.toReject));
+      c.expect('Plant outfeed equals controller good count', c.s.plant.totals.toOutfeed === c.k.good, `${c.s.plant.totals.toOutfeed} vs ${c.k.good}`);
+      c.expect('Still in EXECUTE', c.state === 'EXECUTE', c.state);
     },
   },
   {
     id: 'FAT-09',
-    title: 'Low air',
-    requirement: 'FR-014',
-    precondition: 'RUNNING',
-    steps: ['START', 'Run 4 s', 'Inject LOW_AIR'],
-    expected: 'ALM-004, outputs disabled, belt stops',
+    title: 'Reject not verified aborts the line',
+    requirement: 'URS-08 Reject verification',
+    precondition: 'EXECUTE, R-100',
+    steps: ['Reject pushers stick', 'A cap is missed', 'Recover: clear, line clearance, reset, start'],
+    expected: 'ALM-008 within the 800 ms window; ABORTED; outputs safe; RESET blocked until line clearance; recovery to EXECUTE',
+    seed: 909,
     run: (c) => {
-      c.expect('Running', startRunning(c));
-      c.runFor(4000);
-      c.cmd({ type: 'INJECT_FAULT', fault: 'LOW_AIR' });
-      c.runFor(40);
-      c.expect('FAULT', c.state === 'FAULT', c.state);
-      c.expect('ALM-004 raised', c.s.activeAlarmIds.includes('ALM-004'));
-      c.expect('Safe simulated outputs', c.safeOutputsNow());
-      c.runFor(1500);
-      c.expect('Belt at standstill within 1.5 s', c.s.inputs.AI_ActualSpeed === 0, `${c.s.inputs.AI_ActualSpeed}`);
+      c.prepare('T-09');
+      c.start();
+      c.runFor(6000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'REJECT_PUSHER_STUCK' });
+      c.cmd({ type: 'INJECT_FAULT', fault: 'CAP_MISSING' });
+      c.expect('ALM-008 raised', c.until((s) => s.controller.alarms.has('ALM-008'), 20_000));
+      c.expect('ABORTED', c.untilState('ABORTED', 1000), c.state);
+      c.expect('Motion outputs safe', c.motionSafe());
+      c.expect('Red light on', c.sim.controller.outputs.DO_LampRed);
+      c.expect('Line clearance pending', c.sim.controller.lineClearancePending);
+      c.cmd({ type: 'CLEAR_FAULT', fault: 'REJECT_PUSHER_STUCK' });
+      c.cmd({ type: 'ACKNOWLEDGE_ALARM' });
+      c.expect('CLEAR accepted', c.cmd({ type: 'CLEAR' }).accepted && c.untilState('STOPPED', 1000), c.state);
+      const r = c.cmd({ type: 'RESET' });
+      c.expect('RESET refused before line clearance', !r.accepted && /line clearance/.test(r.reason ?? ''), r.reason);
+      c.cmd({ type: 'REMOVE_BOTTLES' });
+      c.runFor(200);
+      c.expect('Line clearance confirmed', c.cmd({ type: 'CONFIRM_LINE_CLEARANCE' }).accepted);
+      c.expect('RESET then IDLE', c.cmd({ type: 'RESET' }).accepted && c.untilState('IDLE', 6000), c.state);
+      c.expect('START back to EXECUTE', c.start(), c.state);
+      c.runFor(10_000);
+      const rec = c.reconciliation();
+      c.expect('Reconciliation balances with cleared bottles', rec.unaccounted === 0 && rec.cleared > 0, JSON.stringify(rec));
     },
   },
   {
     id: 'FAT-10',
-    title: 'Guard interrupted',
-    requirement: 'FR-004, FR-005',
-    precondition: 'RUNNING',
-    steps: ['Open guard', 'RESET (guard open)', 'Close guard', 'RESET (unacked)', 'ACK + RESET', 'Wait', 'START'],
-    expected: 'ALM-002, deliberate reset and restart required',
+    title: 'Infeed starved: suspend and resume',
+    requirement: 'URS-09 Upstream / downstream handling',
+    precondition: 'EXECUTE',
+    steps: ['Stop bottle supply', 'Restore it'],
+    expected: 'SUSPENDED with ALM-014, no indexing while suspended; back to EXECUTE ~1 s after supply returns',
+    seed: 1010,
     run: (c) => {
-      c.expect('Running', startRunning(c));
-      c.runFor(3000);
-      c.cmd({ type: 'INJECT_FAULT', fault: 'GUARD_OPEN' });
-      c.runFor(40);
-      c.expect('FAULT with ALM-002', c.state === 'FAULT' && c.s.activeAlarmIds.includes('ALM-002'));
-      c.expect('Drive ready dropped (STO model)', !c.s.inputs.DI_DriveReady);
-      c.expect('RESET refused while guard open', !c.cmd({ type: 'RESET' }).accepted);
-      c.cmd({ type: 'CLEAR_FAULT', fault: 'GUARD_OPEN' });
-      c.runFor(40);
-      c.expect('RESET refused before ACK', !c.cmd({ type: 'RESET' }).accepted);
-      c.cmd({ type: 'ACKNOWLEDGE_ALARM' });
-      c.expect('RESET accepted after ACK', c.cmd({ type: 'RESET' }).accepted);
-      c.runFor(40);
-      c.expect('IDLE after reset', c.state === 'IDLE', c.state);
+      c.prepare('T-10');
+      c.start();
       c.runFor(5000);
-      c.expect('Reset alone does not restart', c.state === 'IDLE');
-      c.expect('Explicit START restarts', startRunning(c));
+      c.cmd({ type: 'INJECT_FAULT', fault: 'INFEED_STARVED' });
+      c.expect('SUSPENDED', c.untilState('SUSPENDED', 30_000), c.state);
+      c.expect('ALM-014 active', c.sim.controller.alarms.get('ALM-014')?.active === true);
+      const cyc = c.k.cycles;
+      c.runFor(5000);
+      c.expect('No index while suspended', c.k.cycles === cyc, `${c.k.cycles - cyc} cycles`);
+      c.expect('Amber light', c.sim.controller.outputs.DO_LampAmber);
+      c.cmd({ type: 'CLEAR_FAULT', fault: 'INFEED_STARVED' });
+      const t0 = c.sim.timeMs;
+      c.expect('Resumes EXECUTE automatically', c.untilState('EXECUTE', 3000), c.state);
+      c.expect('Resume after the 1 s confirmation delay', c.sim.timeMs - t0 >= 1000, `${c.sim.timeMs - t0} ms`);
     },
   },
   {
     id: 'FAT-11',
-    title: 'Photoeye stuck',
-    requirement: 'FR-014',
-    precondition: 'RUNNING',
-    steps: ['START', 'Inject STUCK_ENTRY_SENSOR', 'Observe at 2.0 s and up to 4 s'],
-    expected: 'ALM-006 after dwell threshold (2.5 s)',
+    title: 'Outfeed full: suspend',
+    requirement: 'URS-09 Upstream / downstream handling',
+    precondition: 'EXECUTE',
+    steps: ['Downstream stops taking bottles', 'Downstream restarts'],
+    expected: 'Outfeed fills, SUSPENDED with ALM-015; resumes when cleared',
+    seed: 1111,
     run: (c) => {
-      c.expect('Running', startRunning(c));
-      c.runFor(1000);
-      c.cmd({ type: 'INJECT_FAULT', fault: 'STUCK_ENTRY_SENSOR' });
-      const t0 = c.sim.timeMs;
-      c.runFor(2000);
-      c.expect('No ALM-006 before dwell limit', !c.s.activeAlarmIds.includes('ALM-006') && c.state === 'RUNNING');
-      c.expect('ALM-006 raised', c.until((s) => s.controller.alarms.has('ALM-006'), 2000));
-      const dt = c.sim.timeMs - t0;
-      c.expect('Raised at ≥ 2.5 s dwell', dt >= 2500 && dt <= 2700, `${dt} ms`);
-      c.runFor(40);
-      c.expect('Machine in FAULT', c.state === 'FAULT');
+      c.prepare('T-11');
+      c.start();
+      c.runFor(5000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'OUTFEED_BLOCKED' });
+      c.expect('SUSPENDED', c.untilState('SUSPENDED', 30_000), c.state);
+      c.expect('ALM-015 active', c.sim.controller.alarms.get('ALM-015')?.active === true);
+      c.cmd({ type: 'CLEAR_FAULT', fault: 'OUTFEED_BLOCKED' });
+      c.expect('Resumes EXECUTE', c.untilState('EXECUTE', 3000), c.state);
+      c.runFor(5000);
+      c.expect('Counts reconcile', c.reconciliation().unaccounted === 0, JSON.stringify(c.reconciliation()));
     },
   },
   {
     id: 'FAT-12',
-    title: 'Diverter timeout',
-    requirement: 'FR-014',
-    precondition: 'RUNNING, class A stream, cylinder A stuck',
-    steps: ['START', 'Inject DIVERTER_A_TIMEOUT', 'Wait for first A product at diverter'],
-    expected: 'ALM-007 with correct actuator',
+    title: 'Cap chute empty: suspend before capping without caps',
+    requirement: 'URS-09 Upstream / downstream handling',
+    precondition: 'EXECUTE',
+    steps: ['Cap bowl stops feeding', 'Refill'],
+    expected: 'SUSPENDED with ALM-016 before the chute runs dry; no cap-missing rejects; resumes when refilled',
+    seed: 1212,
     run: (c) => {
-      c.expect('Running', startRunning(c));
-      c.cmd({ type: 'INJECT_FAULT', fault: 'DIVERTER_A_TIMEOUT' });
-      c.expect('FAULT within 20 s', c.untilState('FAULT', 20_000));
-      const a = c.s.alarms.find((x) => x.id === 'ALM-007');
-      c.expect('ALM-007 raised', a !== undefined);
-      c.expect('Detail names diverter A', a?.detail.includes('Diverter A') ?? false, a?.detail ?? '');
-      c.expect('Detail does not blame diverter B', !(a?.detail.includes('Diverter B') ?? true));
-      c.expect('Safe outputs', c.safeOutputsNow());
+      c.prepare('T-12');
+      c.start();
+      c.runFor(5000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'CAP_CHUTE_EMPTY' });
+      c.expect('SUSPENDED', c.untilState('SUSPENDED', 40_000), c.state);
+      c.expect('ALM-016 active', c.sim.controller.alarms.get('ALM-016')?.active === true);
+      c.expect('No bottle capped without a cap', c.k.rejectsByReason.CAP_TORQUE === 0, JSON.stringify(c.k.rejectsByReason));
+      c.cmd({ type: 'CLEAR_FAULT', fault: 'CAP_CHUTE_EMPTY' });
+      c.expect('Resumes EXECUTE', c.untilState('EXECUTE', 3000), c.state);
     },
   },
   {
     id: 'FAT-13',
-    title: 'Bridge heartbeat stale',
-    requirement: 'FR-014, NFR-005',
-    precondition: 'RUNNING',
-    steps: ['START', 'Inject BRIDGE_TIMEOUT', 'Wait > 1 s', 'Restore, ACK, RESET'],
-    expected: 'Disconnected and simulated safe defaults',
+    title: 'Product tank low and low-low',
+    requirement: 'URS-09 Upstream / downstream handling',
+    precondition: 'EXECUTE, tank at 22 %',
+    steps: ['Product supply fails', 'Supply restored'],
+    expected: 'ALM-012 warning without stopping; ALM-013 suspends; inlet valve refills and the line resumes',
+    seed: 1313,
     run: (c) => {
-      c.expect('Running', startRunning(c));
-      c.runFor(3000);
-      c.cmd({ type: 'INJECT_FAULT', fault: 'BRIDGE_TIMEOUT' });
-      c.runFor(500);
-      c.expect('Link still within heartbeat tolerance at 0.5 s', c.s.connection.connected && c.state === 'RUNNING');
-      c.expect('ALM-009 raised within 1.2 s', c.until((s) => s.controller.alarms.has('ALM-009'), 1200));
-      c.runFor(40);
-      c.expect('Connection reported DISCONNECTED', !c.s.connection.connected);
-      c.expect('Machine FAULT', c.state === 'FAULT');
-      c.runFor(2000);
-      c.expect('Plant received safe defaults (belt stopped)', c.s.inputs.AI_ActualSpeed === 0);
-      c.cmd({ type: 'CLEAR_FAULT', fault: 'BRIDGE_TIMEOUT' });
-      c.runFor(100);
-      c.expect('Reconnected', c.s.connection.connected);
-      c.cmd({ type: 'ACKNOWLEDGE_ALARM' });
-      c.cmd({ type: 'RESET' });
-      c.runFor(3000);
-      c.expect('Manual restart required (IDLE)', c.state === 'IDLE');
+      c.prepare('T-13', 'R-300');
+      c.start();
+      c.sim.plant.setTankPct(22);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'TANK_SUPPLY_FAIL' });
+      c.expect('ALM-012 low warning', c.until((s) => s.controller.alarms.has('ALM-012'), 60_000));
+      c.expect('Still producing at low level', c.state === 'EXECUTE', c.state);
+      c.expect('Inlet valve commanded open', c.sim.controller.outputs.DO_TankInletValve);
+      c.expect('SUSPENDED at low-low', c.untilState('SUSPENDED', 120_000), c.state);
+      c.expect('ALM-013 active', c.sim.controller.alarms.get('ALM-013')?.active === true);
+      c.cmd({ type: 'CLEAR_FAULT', fault: 'TANK_SUPPLY_FAIL' });
+      c.expect('Resumes EXECUTE after refill', c.untilState('EXECUTE', 30_000), c.state);
     },
   },
   {
     id: 'FAT-14',
-    title: 'Held START / double click',
-    requirement: 'FR-002',
-    precondition: 'IDLE',
-    steps: ['Two START commands in the same scan', 'STOP', 'Hold START pushbutton 5 s'],
-    expected: 'One transition only',
+    title: 'Guard door opened while running',
+    requirement: 'URS-10 Abort on safety status',
+    precondition: 'EXECUTE',
+    steps: ['Open a guard door', 'Try CLEAR with the door open', 'Close, ack, CLEAR, line clearance, RESET, START'],
+    expected: 'ALM-002 and ABORTING in the same scan; outputs safe; CLEAR refused while open; full recovery',
+    seed: 1414,
     run: (c) => {
-      const r1 = c.cmd({ type: 'START' });
-      const r2 = c.cmd({ type: 'START' });
-      c.runFor(20);
-      const r3 = c.cmd({ type: 'START' });
-      c.expect('First START accepted', r1.accepted);
-      c.expect('Double click in the same scan yields one edge', c.transitions().filter((t) => t.to === 'PRECHECK').length === 1, `r2 accepted=${r2.accepted}`);
-      c.expect('START during PRECHECK rejected', !r3.accepted, r3.reason ?? '');
-      c.untilState('RUNNING', 3000);
-      c.cmd({ type: 'STOP' });
-      c.untilState('IDLE', 4000);
-      const before = c.transitions().filter((t) => t.to === 'PRECHECK').length;
-      c.cmd({ type: 'HOLD_PUSHBUTTON', button: 'START', durationMs: 5000 });
-      c.runFor(6000);
-      const after = c.transitions().filter((t) => t.to === 'PRECHECK').length;
-      c.expect('Held pushbutton produces exactly one start transition', after - before === 1, `${after - before}`);
-      c.expect('Machine RUNNING once', c.state === 'RUNNING');
+      c.prepare('T-14');
+      c.start();
+      c.runFor(7000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'DOOR_OPEN' });
+      c.sim.step();
+      c.expect('ABORTING after one scan', c.state === 'ABORTING', c.state);
+      c.expect('Outputs safe in the same scan', c.motionSafe());
+      c.expect('ABORTED after 300 ms', c.untilState('ABORTED', 500), c.state);
+      c.cmd({ type: 'ACKNOWLEDGE_ALARM' });
+      const r = c.cmd({ type: 'CLEAR' });
+      c.expect('CLEAR refused while the door is open', !r.accepted, r.reason);
+      c.cmd({ type: 'CLEAR_FAULT', fault: 'DOOR_OPEN' });
+      c.runFor(100);
+      c.expect('Recovery to IDLE', c.recoverFromAbort(), c.state);
+      c.expect('START back to EXECUTE', c.start(), c.state);
     },
   },
   {
     id: 'FAT-15',
-    title: 'Recovery',
-    requirement: 'FR-005',
-    precondition: 'FAULT (drive) with START pushbutton held',
-    steps: ['START', 'Inject+clear DRIVE_FAULT', 'Hold START PB', 'ACK, RESET', 'Wait', 'Release; press START'],
-    expected: 'Reset returns to IDLE, never auto restart',
+    title: 'E-stop while running',
+    requirement: 'URS-10 Abort on safety status',
+    precondition: 'EXECUTE',
+    steps: ['Operate E-stop', 'Release, recover'],
+    expected: 'ALM-001, ABORTED, red light and horn; no automatic restart after release',
+    seed: 1515,
     run: (c) => {
-      c.expect('Running', startRunning(c));
-      c.cmd({ type: 'INJECT_FAULT', fault: 'DRIVE_FAULT' });
-      c.runFor(1500);
-      c.cmd({ type: 'CLEAR_FAULT', fault: 'DRIVE_FAULT' });
-      c.cmd({ type: 'HOLD_PUSHBUTTON', button: 'START', durationMs: 4000 });
-      c.runFor(200);
-      c.cmd({ type: 'ACKNOWLEDGE_ALARM' });
-      const r = c.cmd({ type: 'RESET' });
-      c.expect('RESET accepted', r.accepted, r.reason ?? '');
-      c.runFor(40);
-      c.expect('IDLE after RESET', c.state === 'IDLE', c.state);
-      c.runFor(4500);
-      c.expect('Held START through reset does not restart', c.state === 'IDLE');
-      c.expect('Fresh START edge required and works', startRunning(c));
+      c.prepare('T-15');
+      c.start();
+      c.runFor(8000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'ESTOP' });
+      c.expect('ABORTED', c.untilState('ABORTED', 500), c.state);
+      c.expect('Red light and horn', c.sim.controller.outputs.DO_LampRed && c.sim.controller.outputs.DO_Buzzer);
+      c.cmd({ type: 'CLEAR_FAULT', fault: 'ESTOP' });
+      c.runFor(3000);
+      c.expect('No automatic restart after release', c.state === 'ABORTED', c.state);
+      c.expect('Recovery to IDLE', c.recoverFromAbort(), c.state);
+      c.expect('Explicit START needed and works', c.start(), c.state);
     },
   },
   {
     id: 'FAT-16',
-    title: 'Seeded replay',
-    requirement: 'FR-016, NFR-001',
-    precondition: 'Seed 1601 scripted session with a fault',
-    steps: ['Run session twice with same seed', 'Replay exported trace', 'Run with another seed'],
-    expected: 'Identical logical trace',
+    title: 'Index jam',
+    requirement: 'URS-11 Motion supervision',
+    precondition: 'EXECUTE',
+    steps: ['Next index stalls part-way', 'Clear the jam and recover'],
+    expected: 'ALM-004 after the 1.5 s move timeout; ABORTED; RESETTING completes the partial move; IDLE',
+    seed: 1616,
     run: (c) => {
-      const session = (seed: number): Simulation => {
-        const s = new Simulation({ seed });
-        s.submit({ type: 'START' }, 'SCENARIO');
-        s.runFor(25_000);
-        s.submit({ type: 'INJECT_FAULT', fault: 'JAM' }, 'SCENARIO');
-        s.runFor(4000);
-        s.submit({ type: 'CLEAR_FAULT', fault: 'JAM' }, 'SCENARIO');
-        s.submit({ type: 'ACKNOWLEDGE_ALARM' }, 'SCENARIO');
-        s.submit({ type: 'RESET' }, 'SCENARIO');
-        s.submit({ type: 'START' }, 'SCENARIO');
-        s.runFor(15_000);
-        return s;
-      };
-      const a = session(1601);
-      const b = session(1601);
-      const replay = Simulation.replay(a.exportTrace());
-      const other = session(1602);
-      c.expect('Run 1 and run 2 logical hashes equal', a.logicalHash === b.logicalHash, `${a.logicalHash} / ${b.logicalHash}`);
-      c.expect('Counters identical', JSON.stringify(a.snapshot().counters) === JSON.stringify(b.snapshot().counters));
-      c.expect('Replay from exported trace reproduces hash', replay.logicalHash === a.logicalHash, `${replay.logicalHash}`);
-      c.expect('Different seed gives a different trace (sanity)', other.logicalHash !== a.logicalHash, other.logicalHash);
-      c.note(`Logical hash ${a.logicalHash}, counters ${JSON.stringify(a.snapshot().counters)}`);
+      c.prepare('T-16');
+      c.start();
+      c.runFor(5000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'INDEX_JAM' });
+      c.expect('ALM-004 raised', c.until((s) => s.controller.alarms.has('ALM-004'), 5000));
+      c.expect('ABORTED', c.untilState('ABORTED', 500), c.state);
+      c.expect('Index output dropped', !c.sim.controller.outputs.DO_IndexStart);
+      c.cmd({ type: 'CLEAR_FAULT', fault: 'INDEX_JAM' });
+      c.expect('Recovery to IDLE', c.recoverFromAbort(), c.state);
+      c.expect('Index in position after homing', c.s.inputs.DI_IndexInPosition);
     },
   },
   {
     id: 'FAT-17',
-    title: 'Manual jog in AUTO',
-    requirement: 'FR-001, FR-023',
-    precondition: 'IDLE, AUTO',
-    steps: ['JOG_DIVERTER_A in AUTO', 'Switch to MANUAL', 'JOG_DIVERTER_A'],
-    expected: 'Rejected without action',
+    title: 'Batch completes and reconciles',
+    requirement: 'URS-14 Batch control · URS-15 Reconciliation',
+    precondition: 'Batch R-300, target 100',
+    steps: ['Run to target'],
+    expected: 'COMPLETING then COMPLETE; good ≥ 100; loaded = good + rejected + cleared; controller counts equal plant counts',
+    seed: 1717,
     run: (c) => {
-      const r = c.cmd({ type: 'JOG_DIVERTER_A' });
-      c.runFor(1000);
-      c.expect('Jog rejected in AUTO', !r.accepted, r.reason ?? '');
-      c.expect('No actuator movement', c.s.plant.cylA === 0 && !c.s.outputs.DO_DivA_Extend);
-      c.expect('Conveyor jog rejected in AUTO', !c.cmd({ type: 'JOG_CONVEYOR', durationMs: 1000 }).accepted);
-      c.expect('Switch to MANUAL in IDLE accepted', c.cmd({ type: 'SET_MANUAL' }).accepted);
-      c.expect('START rejected in MANUAL', !c.cmd({ type: 'START' }).accepted);
-      const ok = c.cmd({ type: 'JOG_DIVERTER_A' });
-      c.runFor(300);
-      c.expect('Jog accepted in MANUAL (positive control)', ok.accepted && c.s.plant.cylA > 0.9, `cylA=${c.s.plant.cylA.toFixed(2)}`);
-      c.runFor(1500);
-      c.expect('Jog is time-bounded (cylinder home)', c.s.plant.cylA === 0);
+      c.prepare('T-17', 'R-300', 100);
+      c.start();
+      c.expect('COMPLETING reached', c.untilState('COMPLETING', 200_000), c.state);
+      c.expect('COMPLETE reached', c.untilState('COMPLETE', 30_000), c.state);
+      c.expect('Good 100…103', c.k.good >= 100 && c.k.good <= 103, String(c.k.good));
+      const rec = c.reconciliation();
+      c.expect('Reconciliation balances', rec.unaccounted === 0 && rec.inMachine === 0, JSON.stringify(rec));
+      const t = c.s.plant.totals;
+      c.expect('Controller good = plant outfeed', t.toOutfeed === c.k.good, `${t.toOutfeed} vs ${c.k.good}`);
+      c.expect('Controller rejects = plant reject tray', t.toReject === c.k.rejected, `${t.toReject} vs ${c.k.rejected}`);
+      c.expect('Batch record COMPLETE', c.sim.gmp.batch?.status === 'COMPLETE', c.sim.gmp.batch?.status);
+      c.expect('START refused after completion', !c.cmd({ type: 'START' }).accepted);
     },
   },
   {
     id: 'FAT-18',
-    title: 'Invalid speed',
-    requirement: 'FR-022, ALM-012',
-    precondition: 'RUNNING',
-    steps: ['SET_SPEED 5.0', 'SET_SPEED -1', 'SET_SPEED 0.6'],
-    expected: 'Rejected with operator explanation; no state change',
+    title: 'Setpoint changes: role, reason, range, audit',
+    requirement: 'URS-12 Access control · URS-13 Audit trail',
+    precondition: 'EXECUTE',
+    steps: ['Operator changes fill trim', 'Supervisor without reason', 'Supervisor with reason', 'Out of range', 'Batch target while running'],
+    expected: 'Operator denied; short reason denied; valid change applied with old/new/reason audited; out-of-range raises ALM-020',
+    seed: 1818,
     run: (c) => {
-      c.expect('Running', startRunning(c));
-      const before = c.s.config.speedSetpoint;
-      const r = c.cmd({ type: 'SET_SPEED', value: 5 });
-      c.expect('5.0 m/s rejected', !r.accepted);
-      c.expect('Explanation names permitted range', (r.reason ?? '').includes('0.1–0.8'), r.reason ?? '');
-      c.expect('Setpoint preserved', c.s.config.speedSetpoint === before);
-      c.expect('ALM-012 warning raised', c.s.activeAlarmIds.includes('ALM-012'));
-      c.expect('-1 m/s rejected', !c.cmd({ type: 'SET_SPEED', value: -1 }).accepted);
-      const raw = c.sim.submitRaw({ id: 'X', type: 'SET_SPEED', value: 'fast', origin: 'FAT', issuedAtMs: 0 });
-      c.expect('Malformed payload rejected by schema', !raw.accepted && raw.type === 'INVALID', raw.reason ?? '');
-      c.runFor(200);
-      c.expect('Machine still RUNNING (no state change)', c.state === 'RUNNING');
-      c.expect('Valid change accepted', c.cmd({ type: 'SET_SPEED', value: 0.6 }).accepted && c.s.config.speedSetpoint === 0.6);
+      c.prepare('T-18');
+      c.start();
+      const r1 = c.cmd({ type: 'SET_PARAM', key: 'fillTrimPct', value: 0.5, reason: 'operator try' });
+      c.expect('Operator denied', !r1.accepted, r1.reason);
+      c.cmd({ type: 'LOGIN', username: 'sup1', password: 'sup1234' });
+      const r2 = c.cmd({ type: 'SET_PARAM', key: 'fillTrimPct', value: 0.5, reason: 'x' });
+      c.expect('Short reason denied', !r2.accepted && /reason/.test(r2.reason ?? ''), r2.reason);
+      const r3 = c.cmd({ type: 'SET_PARAM', key: 'fillTrimPct', value: 0.5, reason: 'Density at top of spec, QA ref 0142' });
+      c.expect('Valid change accepted', r3.accepted && c.sim.controller.setpoints.fillTrimPct === 0.5, r3.reason);
+      const a = [...c.sim.gmp.auditTrail].reverse().find((x) => x.action === 'SETPOINT_CHANGE' && x.outcome === 'OK');
+      c.expect('Audit holds user, old, new and reason', !!a && a.user === 'sup1' && a.oldValue === '0' && a.newValue === '0.5' && /QA ref/.test(a.reason ?? ''), JSON.stringify(a));
+      const r4 = c.cmd({ type: 'SET_PARAM', key: 'fillTrimPct', value: 5, reason: 'too far on purpose' });
+      c.expect('Out of range refused with ALM-020', !r4.accepted && c.sim.controller.alarms.has('ALM-020'), r4.reason);
+      const r5 = c.cmd({ type: 'SET_PARAM', key: 'batchTarget', value: 500, reason: 'change while running' });
+      c.expect('Batch target refused while running', !r5.accepted, r5.reason);
+      c.expect('Change logged in the batch record', c.sim.gmp.batch?.setpointChanges.length === 1);
+    },
+  },
+  {
+    id: 'FAT-19',
+    title: 'Audit trail tamper detection',
+    requirement: 'URS-13 Audit trail',
+    precondition: 'Audit trail with entries',
+    steps: ['Run a short batch', 'Verify chain', 'Edit entry 3 directly', 'Verify again'],
+    expected: 'Chain verifies; after the edit verification fails and names entry 3',
+    seed: 1919,
+    run: (c) => {
+      c.prepare('T-19');
+      c.start();
+      c.runFor(5000);
+      c.cmd({ type: 'STOP' });
+      c.untilState('STOPPED', 5000);
+      const n = c.sim.gmp.auditTrail.length;
+      c.expect('Audit trail has entries', n >= 5, String(n));
+      c.expect('Chain verifies', c.sim.gmp.verifyChain().ok);
+      c.expect('Hashes are SHA-256 hex', c.sim.gmp.auditTrail.every((a) => /^[0-9a-f]{64}$/.test(a.hash)));
+      c.sim.gmp.tamperForTest(3, 'edited after the fact');
+      const v = c.sim.gmp.verifyChain();
+      c.expect('Tamper detected at entry 3', !v.ok && v.brokenAt === 3, JSON.stringify(v));
+    },
+  },
+  {
+    id: 'FAT-20',
+    title: 'Electronic signatures and release',
+    requirement: 'URS-16 Electronic signatures',
+    precondition: 'Batch R-100 target 20 completed',
+    steps: ['Release before close', 'Wrong password', 'Operator signs Performed', 'Operator tries to release', 'Supervisor releases', 'Same person cannot do both'],
+    expected: 'Order enforced; password re-entry required; release only by a different supervisor; signature bound to a record hash',
+    seed: 2020,
+    run: (c) => {
+      c.prepare('T-20', 'R-100', 20);
+      c.start();
+      c.untilState('COMPLETE', 60_000);
+      const sign = (u: string, pw: string, meaning: 'PERFORMED' | 'RELEASED', batchNo = 'T-20') => c.cmd({ type: 'SIGN_BATCH', batchNo, meaning, username: u, password: pw });
+      c.expect('Release refused before Performed', !sign('op1', 'op1234', 'RELEASED').accepted);
+      const w = sign('op1', 'wrong', 'PERFORMED');
+      c.expect('Wrong password refused', !w.accepted && /password/.test(w.reason ?? ''), w.reason);
+      c.expect('Operator signs Performed', sign('op1', 'op1234', 'PERFORMED').accepted && c.sim.gmp.batch?.status === 'CLOSED', c.sim.gmp.batch?.status);
+      const r = sign('op1', 'op1234', 'RELEASED');
+      c.expect('Operator cannot release', !r.accepted, r.reason);
+      c.cmd({ type: 'LOGIN', username: 'sup1', password: 'sup1234' });
+      c.expect('Supervisor releases', sign('sup1', 'sup1234', 'RELEASED').accepted && c.sim.gmp.batch?.status === 'RELEASED', c.sim.gmp.batch?.status);
+      const sigs = c.sim.gmp.batch?.signatures ?? [];
+      c.expect('Two signatures bound to record hashes', sigs.length === 2 && sigs.every((s) => /^[0-9a-f]{64}$/.test(s.recordHash)), JSON.stringify(sigs.map((s) => s.meaning)));
+      c.cmd({ type: 'CREATE_BATCH', batchNo: 'T-20B', recipeId: 'R-100', target: 8 });
+      c.cmd({ type: 'RESET' });
+      c.untilState('IDLE', 2000);
+      c.start();
+      c.untilState('COMPLETE', 60_000);
+      c.expect('Supervisor signs Performed on T-20B', sign('sup1', 'sup1234', 'PERFORMED', 'T-20B').accepted);
+      const same = sign('sup1', 'sup1234', 'RELEASED', 'T-20B');
+      c.expect('Same person cannot release', !same.accepted && /different/.test(same.reason ?? ''), same.reason);
+      c.cmd({ type: 'LOGIN', username: 'adm1', password: 'adm1234' });
+      c.expect('Administrator cannot sign', !sign('adm1', 'adm1234', 'RELEASED', 'T-20B').accepted);
+    },
+  },
+  {
+    id: 'FAT-21',
+    title: 'Seeded replay reproduces the run',
+    requirement: 'URS-17 Deterministic simulation',
+    precondition: 'Recorded run with login, faults and recovery',
+    steps: ['Record a run', 'Export trace', 'Replay it'],
+    expected: 'Identical logical hash and counters; no password in the trace',
+    seed: 2121,
+    run: (c) => {
+      c.prepare('T-21', 'R-200');
+      c.start();
+      c.runFor(10_000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'NOZZLE_DRIFT' });
+      c.runFor(15_000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'DOOR_OPEN' });
+      c.runFor(1000);
+      c.cmd({ type: 'CLEAR_FAULT', fault: 'DOOR_OPEN' });
+      c.recoverFromAbort();
+      c.start();
+      c.runFor(8000);
+      const file = c.sim.exportTrace();
+      const rep = Simulation.replay(file);
+      c.expect('Same logical hash', rep.logicalHash === file.logicalHash, `${rep.logicalHash} vs ${file.logicalHash}`);
+      c.expect('Same counters', JSON.stringify(rep.controller.counters) === JSON.stringify(file.finalCounters));
+      c.expect('Same final state', rep.controller.state === c.state, `${rep.controller.state} vs ${c.state}`);
+      const json = JSON.stringify(file);
+      c.expect('No plaintext password in the trace', !json.includes('op1234'));
+    },
+  },
+  {
+    id: 'FAT-22',
+    title: 'Hold, bottle down and unhold',
+    requirement: 'URS-01 PackML state model',
+    precondition: 'EXECUTE',
+    steps: ['HOLD', 'UNHOLD', 'Bottle topples at infeed', 'UNHOLD before clearing', 'Clear, ack, UNHOLD'],
+    expected: 'HOLDING finishes the cycle then HELD; UNHOLD returns to EXECUTE; ALM-018 holds; UNHOLD refused until cleared and acknowledged',
+    seed: 2222,
+    run: (c) => {
+      c.prepare('T-22');
+      c.start();
+      c.runFor(5000);
+      c.expect('HOLD accepted', c.cmd({ type: 'HOLD' }).accepted);
+      c.expect('HELD at the cycle boundary', c.untilState('HELD', 3000), c.state);
+      const cyc = c.k.cycles;
+      c.runFor(3000);
+      c.expect('No index while HELD', c.k.cycles === cyc);
+      c.expect('UNHOLD → EXECUTE', c.cmd({ type: 'UNHOLD' }).accepted && c.untilState('EXECUTE', 1000), c.state);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'BOTTLE_DOWN' });
+      c.expect('HELD on ALM-018', c.untilState('HELD', 4000) && c.sim.controller.alarms.has('ALM-018'), c.state);
+      const r = c.cmd({ type: 'UNHOLD' });
+      c.expect('UNHOLD refused while the bottle is down', !r.accepted, r.reason);
+      c.cmd({ type: 'CLEAR_FAULT', fault: 'BOTTLE_DOWN' });
+      c.runFor(100);
+      const r2 = c.cmd({ type: 'UNHOLD' });
+      c.expect('UNHOLD refused until acknowledged', !r2.accepted && /acknowledged/.test(r2.reason ?? ''), r2.reason);
+      c.cmd({ type: 'ACKNOWLEDGE_ALARM' });
+      c.expect('UNHOLD → EXECUTE', c.cmd({ type: 'UNHOLD' }).accepted && c.untilState('EXECUTE', 1000), c.state);
+    },
+  },
+  {
+    id: 'FAT-23',
+    title: 'Four consecutive rejects hold the line',
+    requirement: 'URS-06 Closed-loop fill-weight control',
+    precondition: 'Weight control OFF (supervisor), R-200',
+    steps: ['Disable weight control', 'Nozzle 3 drifts −4 %'],
+    expected: 'Nozzle 3 rejected 4 times in a row; ALM-010 HOLD; HELD',
+    seed: 2323,
+    run: (c) => {
+      c.prepare('T-23', 'R-200');
+      c.cmd({ type: 'LOGIN', username: 'sup1', password: 'sup1234' });
+      c.expect('Weight control disabled', c.cmd({ type: 'SET_PARAM', key: 'weightControl', value: 0, reason: 'FAT-23 test condition' }).accepted);
+      c.start();
+      c.runFor(8000);
+      c.cmd({ type: 'INJECT_FAULT', fault: 'NOZZLE_DRIFT' });
+      c.expect('ALM-010 raised', c.until((s) => s.controller.alarms.has('ALM-010'), 60_000));
+      c.expect('HELD', c.untilState('HELD', 4000), c.state);
+      c.expect('Nozzle 3 has 4 consecutive rejects', c.sim.controller.nozzles[2]!.consecutiveRejects >= 4, String(c.sim.controller.nozzles[2]!.consecutiveRejects));
+    },
+  },
+  {
+    id: 'FAT-24',
+    title: 'Maintenance mode and jogs',
+    requirement: 'URS-18 Maintenance functions',
+    precondition: 'STOPPED, empty machine',
+    steps: ['Operator tries to jog', 'Supervisor selects MAINTENANCE', 'Jog nozzle, capper, test reject, index', 'START in MAINTENANCE'],
+    expected: 'Jogs need Supervisor and MAINTENANCE; each jog completes; START refused in MAINTENANCE',
+    seed: 2424,
+    run: (c) => {
+      c.cmd({ type: 'LOGIN', username: 'op1', password: 'op1234' });
+      c.expect('Operator jog denied', !c.cmd({ type: 'JOG_NOZZLE' }).accepted);
+      c.cmd({ type: 'LOGIN', username: 'sup1', password: 'sup1234' });
+      c.expect('Jog refused in PRODUCTION mode', !c.cmd({ type: 'JOG_NOZZLE' }).accepted);
+      c.expect('MAINTENANCE selected', c.cmd({ type: 'SET_MODE', mode: 'MAINTENANCE' }).accepted);
+      c.expect('Jog nozzle accepted', c.cmd({ type: 'JOG_NOZZLE' }).accepted);
+      c.expect('Nozzle reaches down', c.until((s) => s.snapshot().inputs.DI_NozzleBeamDown, 1000));
+      c.until((s) => s.snapshot().inputs.DI_NozzleBeamUp, 1000);
+      c.runFor(100);
+      c.expect('Jog capper', c.cmd({ type: 'JOG_CAPPER' }).accepted && c.until((s) => s.snapshot().inputs.DI_CapperDown, 1000));
+      c.runFor(600);
+      c.expect('Test reject pusher 2', c.cmd({ type: 'TEST_REJECT', head: 2 }).accepted && c.until((s) => s.plant.pushers[1]! > 0.9, 1000));
+      c.runFor(1000);
+      c.expect('Jog index one pitch group', c.cmd({ type: 'JOG_INDEX' }).accepted && c.until((s) => s.plant.indexMoving, 200));
+      c.runFor(1000);
+      c.expect('Index back in position', c.s.inputs.DI_IndexInPosition);
+      c.cmd({ type: 'CREATE_BATCH', batchNo: 'T-24', recipeId: 'R-100', target: 0 });
+      c.cmd({ type: 'RESET' });
+      c.untilState('IDLE', 2000);
+      const r = c.cmd({ type: 'START' });
+      c.expect('START refused in MAINTENANCE', !r.accepted && /MAINTENANCE/.test(r.reason ?? ''), r.reason);
+      c.expect('No alarms raised by the jogs', c.s.alarms.length === 0, c.s.activeAlarmIds.join(','));
     },
   },
 ];
 
-const FAT_SETUP: Record<string, { seed: number; config?: Partial<MachineConfig>; mix?: ClassMix }> = {
-  'FAT-03': { seed: 303, config: { targetCount: 1 }, mix: ONLY_A },
-  'FAT-04': { seed: 404, config: { targetCount: 1 }, mix: ONLY_B },
-  'FAT-05': { seed: 505, config: { targetCount: 1 }, mix: ONLY_UNKNOWN },
-  'FAT-06': { seed: 4242, config: { targetCount: 100, speedSetpoint: 0.6, feedIntervalMs: 1200 } },
-  'FAT-12': { seed: 1212, mix: ONLY_A },
-};
-
 export function runFatScenario(scn: FatScenario): FatResult {
-  const setup = FAT_SETUP[scn.id] ?? { seed: Number.parseInt(scn.id.slice(4), 10) * 101 };
-  const ctx = new FatContext(setup.seed, setup.config, setup.mix);
+  const ctx = new FatContext(scn.seed, scn.setpoints);
   let error: string | null = null;
   try {
     scn.run(ctx);
@@ -552,12 +787,8 @@ export function runFatScenario(scn: FatScenario): FatResult {
   const failed = ctx.assertions.filter((a) => !a.pass);
   const status: FatStatus = error ? 'ERROR' : ctx.assertions.length > 0 && failed.length === 0 ? 'PASS' : 'FAIL';
   const traceHash = ctx.sim.logicalHash;
-  const actualParts = [
-    `${ctx.assertions.length - failed.length}/${ctx.assertions.length} assertions passed`,
-    `final state ${ctx.state}`,
-    `alarms [${ctx.s.activeAlarmIds.join(', ') || 'none'}]`,
-  ];
-  if (failed.length) actualParts.push(`failed: ${failed.map((f) => f.label).join('; ')}`);
+  const actualParts = [`${ctx.assertions.length - failed.length}/${ctx.assertions.length} assertions passed`, `final state ${ctx.state}`, `alarms [${ctx.s.activeAlarmIds.join(', ') || 'none'}]`];
+  if (failed.length) actualParts.push(`failed: ${failed.map((f) => `${f.label} (${f.detail})`).join('; ')}`);
   if (error) actualParts.push(`error: ${error}`);
   if (ctx.notes.length) actualParts.push(ctx.notes.join('; '));
   const evidence = fnv1a(`${scn.id}|${traceHash}|${ctx.assertions.map((a) => (a.pass ? 1 : 0)).join('')}`);
@@ -571,7 +802,7 @@ export function runFatScenario(scn: FatScenario): FatResult {
     assertions: ctx.assertions,
     stateSequence: ctx.stateSequence(),
     simDurationMs: ctx.sim.timeMs,
-    seed: setup.seed,
+    seed: scn.seed,
     traceHash,
     evidenceId: `EV-${scn.id}-${evidence}`,
     scope: 'VIRTUAL_SIMULATION_ONLY',
@@ -605,7 +836,7 @@ export function fatResultsToCsv(results: readonly FatResult[], executedAtIso: st
 
 export function fatReportJson(results: readonly FatResult[], executedAtIso: string, build: string) {
   return {
-    report: 'AutoLine 360 — Virtual FAT report',
+    report: 'AutoLine 360 OLF-4: Virtual FAT report',
     scope: 'VIRTUAL SIMULATION ONLY. Not a live-equipment FAT or SAT. PLC_RUNTIME_VALIDATION=NOT_VERIFIED',
     executedAt: executedAtIso,
     build,

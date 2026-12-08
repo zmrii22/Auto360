@@ -17,7 +17,7 @@ function StatusMark({ r }: { r: FatResult | undefined }) {
 }
 
 /**
- * Runs the 18 scenarios in their own seeded simulations (independent of the
+ * Runs the FAT scenarios in their own seeded simulations (independent of the
  * live session), one per macrotask so the page stays responsive.
  */
 export function FatRunner() {
@@ -57,19 +57,19 @@ export function FatRunner() {
     <div className="page">
       <div className="page-head">
         <h1>FAT runner</h1>
-        <span className="state IDLE">
+        <span className="state t-idle">
           <ListChecks size={13} aria-hidden />
           VIRTUAL ONLY
         </span>
         <p>Each scenario runs in its own seeded simulation and passes only if every recorded assertion passed. This is not a live-equipment FAT or SAT. PLC_RUNTIME_VALIDATION=NOT_VERIFIED.</p>
       </div>
       <div className="btn-row" style={{ marginBottom: 12, alignItems: 'center' }}>
-        <Btn label={running ? `Running ${running}…` : 'Run all 18'} variant="primary" icon={<Play size={14} aria-hidden />} onClick={() => runQueue(FAT_SCENARIOS.map((s) => s.id))} disabledReason={running ? 'run in progress' : null} testId="fat-run-all" />
+        <Btn label={running ? `Running ${running}…` : `Run all `} variant="primary" icon={<Play size={14} aria-hidden />} onClick={() => runQueue(FAT_SCENARIOS.map((s) => s.id))} disabledReason={running ? 'run in progress' : null} testId="fat-run-all" />
         <Btn label="Stop" onClick={() => (cancel.current = true)} disabledReason={running ? null : 'nothing running'} />
-        <Btn label="Export CSV" icon={<Download size={13} aria-hidden />} onClick={() => download('autoline360_fat_results.csv', fatResultsToCsv(list, stamp), 'text/csv')} disabledReason={list.length ? null : 'run scenarios first'} />
-        <Btn label="Export JSON" icon={<Download size={13} aria-hidden />} onClick={() => download('autoline360_fat_report.json', JSON.stringify(fatReportJson(list, stamp, BUILD), null, 1), 'application/json')} disabledReason={list.length ? null : 'run scenarios first'} />
+        <Btn label="Export CSV" icon={<Download size={13} aria-hidden />} onClick={() => download('olf4_fat_results.csv', fatResultsToCsv(list, stamp), 'text/csv')} disabledReason={list.length ? null : 'run scenarios first'} />
+        <Btn label="Export JSON" icon={<Download size={13} aria-hidden />} onClick={() => download('olf4_fat_report.json', JSON.stringify(fatReportJson(list, stamp, BUILD), null, 1), 'application/json')} disabledReason={list.length ? null : 'run scenarios first'} />
         <span className="mono" data-testid="fat-summary" style={{ marginLeft: 8 }}>
-          {list.length ? `${pass}/${list.length} PASS · ${list.length - pass} not passed` : '0/18 executed'}
+          {list.length ? `${pass}/${list.length} PASS · ${list.length - pass} not passed` : `0/ executed`}
         </span>
       </div>
       <div className="cols" style={{ ['--n' as string]: 2, gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.1fr)' }}>

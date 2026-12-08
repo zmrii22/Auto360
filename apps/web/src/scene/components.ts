@@ -1,24 +1,7 @@
-/** Machine components shown in the 3D cell, with their logical I/O, alarms and fault hooks. */
-import type { AlarmId, FaultKind, IoTag } from '@autoline/contracts';
+/** Machine components shown in the 3D view, with their logical I/O, alarms and fault hooks. */
+import { HEAD_LIST, tagN, type AlarmId, type FaultKind, type IoTag } from '@autoline/contracts';
 
-export type ComponentId =
-  | 'conveyor'
-  | 'feeder'
-  | 'pe-entry'
-  | 'pe-classify'
-  | 'div-a'
-  | 'div-b'
-  | 'pe-exit-a'
-  | 'pe-exit-b'
-  | 'pe-reject'
-  | 'bin-a'
-  | 'bin-b'
-  | 'bin-reject'
-  | 'vfd'
-  | 'air'
-  | 'guard'
-  | 'beacon'
-  | 'hmi';
+export type ComponentId = 'infeed' | 'index' | 'tare-in' | 'filler' | 'tank' | 'capper' | 'cap-feed' | 'tare-out' | 'vision' | 'reject' | 'outfeed' | 'guard' | 'beacon' | 'hmi';
 
 export interface MachineComponent {
   id: ComponentId;
@@ -31,175 +14,147 @@ export interface MachineComponent {
   st: string;
 }
 
+const per = <T extends string>(prefix: T): IoTag[] => HEAD_LIST.map((h) => tagN(prefix, h) as IoTag);
+
 export const COMPONENTS: Record<ComponentId, MachineComponent> = {
-  conveyor: {
-    id: 'conveyor',
-    name: 'Main conveyor',
-    designation: '=CV1 · 5.0 m belt',
-    description: 'Flat belt, VFD-driven, encoder at 1000 pulses/m. Speed follows AO_SpeedRef with acceleration and deceleration ramps.',
-    tags: ['DO_ConveyorRun', 'AO_SpeedRef', 'AI_ActualSpeed', 'AI_EncoderPulses'],
-    alarms: ['ALM-005'],
-    faults: ['JAM'],
-    st: 'FB_ConveyorDrive',
+  infeed: {
+    id: 'infeed',
+    name: 'Infeed and bottle sensing',
+    designation: '=IF1 · accumulation + 4 presence sensors',
+    description: 'Empty bottles queue on the infeed. On each index four bottles enter group 0, where four presence sensors load the shift register.',
+    tags: ['DO_InfeedEnable', 'DI_InfeedBottlesOK', 'DI_BottleDown', ...per('DI_BottlePresent')],
+    alarms: ['ALM-014', 'ALM-018'],
+    faults: ['INFEED_STARVED', 'BOTTLE_DOWN', 'BAD_TARE'],
+    st: 'PRG_Main (infeed), FB_ShiftRegister',
   },
-  feeder: {
-    id: 'feeder',
-    name: 'Product feeder',
-    designation: '=FD1 · x 0.25 m',
-    description: 'Releases one product per feed interval while enabled and the infeed is clear.',
-    tags: ['DO_FeederEnable'],
-    alarms: [],
-    faults: ['AMBIGUOUS_NEXT'],
-    st: 'PRG_Main (feeder enable)',
+  index: {
+    id: 'index',
+    name: 'Index servo (pitch conveyor)',
+    designation: '=M1 · servo, 4 pitches per index',
+    description: 'Intermittent motion: each index moves the bottle train four 90 mm pitches, so every group advances one station. 420 ms per move.',
+    tags: ['DO_IndexStart', 'DI_IndexInPosition', 'DI_IndexServoReady', 'DI_IndexServoFault'],
+    alarms: ['ALM-003', 'ALM-004'],
+    faults: ['INDEX_SERVO_FAULT', 'INDEX_JAM'],
+    st: 'FB_IndexServo',
   },
-  'pe-entry': {
-    id: 'pe-entry',
-    name: 'Entry photoeye',
-    designation: '=B1 · x 0.60 m',
-    description: 'Each rising edge creates one tracking slot in the controller FIFO.',
-    tags: ['DI_PE_Entry'],
-    alarms: ['ALM-006'],
-    faults: ['STUCK_ENTRY_SENSOR'],
-    st: 'FB_ProductTracker',
+  'tare-in': {
+    id: 'tare-in',
+    name: 'Tare-in check-weigher',
+    designation: '=WT1..4 · 4 load cells',
+    description: 'Weighs every empty bottle. Bottles outside the recipe tare window are marked TARE reject and are not filled.',
+    tags: per('AI_TareIn'),
+    alarms: ['ALM-017'],
+    faults: ['BAD_TARE', 'LOADCELL_FAULT'],
+    st: 'FB_CheckWeigher (tare-in)',
   },
-  'pe-classify': {
-    id: 'pe-classify',
-    name: 'Classifier',
-    designation: '=B2 · x 1.25 m',
-    description: 'Photoeye plus class bits A/B, sampled on the rising edge. No bit set gives UNKNOWN; both bits set gives AMBIGUOUS. Both go to reject.',
-    tags: ['DI_PE_Classify', 'DI_ClassA', 'DI_ClassB'],
-    alarms: ['ALM-010'],
-    faults: ['AMBIGUOUS_NEXT'],
-    st: 'FB_ProductTracker',
+  filler: {
+    id: 'filler',
+    name: 'Filling station: 4 nozzles, 4 servo pumps',
+    designation: '=FS1 · bottom-up nozzles',
+    description: 'The nozzle beam dives into the bottles and each servo piston pump doses its volume setpoint. No bottle, no fill: a pump is only commanded for an occupied, accepted slot.',
+    tags: ['DO_NozzleDive', 'DI_NozzleBeamUp', 'DI_NozzleBeamDown', 'DI_PumpReady', ...per('DO_PumpDose'), ...per('AO_PumpVolume'), ...per('DI_PumpBusy')],
+    alarms: ['ALM-006', 'ALM-021', 'ALM-010', 'ALM-011'],
+    faults: ['NOZZLE_STUCK', 'PUMP_FAULT', 'NOZZLE_DRIFT'],
+    st: 'FB_FillStation',
   },
-  'div-a': {
-    id: 'div-a',
-    name: 'Diverter A',
-    designation: '=Y1 · x 2.85 m',
-    description: 'Pneumatic pusher with home and extended reed switches. Fired by encoder position for class A slots.',
-    tags: ['DO_DivA_Extend', 'DI_DivA_Home', 'DI_DivA_Extended'],
-    alarms: ['ALM-007', 'ALM-004'],
-    faults: ['DIVERTER_A_TIMEOUT'],
-    st: 'FB_Diverter (fbDivA)',
+  tank: {
+    id: 'tank',
+    name: 'Product buffer tank',
+    designation: '=T1 · 40 L, level transmitter',
+    description: 'Feeds the dosing pumps. The inlet valve opens below 40 % and closes above 80 %. Low warns; low-low suspends the line.',
+    tags: ['AI_TankLevel', 'DO_TankInletValve', 'DI_TankLow', 'DI_TankLowLow'],
+    alarms: ['ALM-012', 'ALM-013'],
+    faults: ['TANK_SUPPLY_FAIL'],
+    st: 'PRG_Main (tank)',
   },
-  'div-b': {
-    id: 'div-b',
-    name: 'Diverter B',
-    designation: '=Y2 · x 3.65 m',
-    description: 'Pneumatic pusher with home and extended reed switches. Fired by encoder position for class B slots.',
-    tags: ['DO_DivB_Extend', 'DI_DivB_Home', 'DI_DivB_Extended'],
-    alarms: ['ALM-007', 'ALM-004'],
-    faults: ['DIVERTER_B_TIMEOUT'],
-    st: 'FB_Diverter (fbDivB)',
+  capper: {
+    id: 'capper',
+    name: 'Capping station: 4 spindles',
+    designation: '=CP1 · torque-monitored spindles',
+    description: 'The head lowers, the spindles screw the caps on and report final torque. Torque outside the recipe window rejects the bottle.',
+    tags: ['DO_CapperDown', 'DO_CapperSpin', 'DI_CapperUp', 'DI_CapperDown', ...per('AI_CapTorque')],
+    alarms: ['ALM-007'],
+    faults: ['CAPPER_STUCK', 'CAP_MISSING', 'CAP_SLANT'],
+    st: 'FB_CapStation',
   },
-  'pe-exit-a': {
-    id: 'pe-exit-a',
-    name: 'Lane A exit',
-    designation: '=B3 · lane A 0.60 m',
-    description: 'Confirms delivery into lane A. Only a confirmed exit increments the A count.',
-    tags: ['DI_PE_ExitA'],
-    alarms: ['ALM-011', 'ALM-014'],
-    faults: ['EXIT_A_CHATTER'],
-    st: 'FB_Counter (fbCountA)',
+  'cap-feed': {
+    id: 'cap-feed',
+    name: 'Cap sorter and chute',
+    designation: '=CF1 · bowl feeder',
+    description: 'A vibratory bowl orients caps into the chute. Below the minimum the line suspends rather than capping without caps.',
+    tags: ['DI_CapChuteOK'],
+    alarms: ['ALM-016'],
+    faults: ['CAP_CHUTE_EMPTY'],
+    st: 'PRG_Main (suspend)',
   },
-  'pe-exit-b': {
-    id: 'pe-exit-b',
-    name: 'Lane B exit',
-    designation: '=B4 · lane B 0.60 m',
-    description: 'Confirms delivery into lane B.',
-    tags: ['DI_PE_ExitB'],
-    alarms: ['ALM-011', 'ALM-014'],
-    faults: [],
-    st: 'FB_Counter (fbCountB)',
+  'tare-out': {
+    id: 'tare-out',
+    name: 'Tare-out check-weigher',
+    designation: '=WG1..4 · 4 load cells',
+    description: 'Weighs every filled, capped bottle. Net = gross − tare − nominal cap mass. Out of tolerance rejects; in tolerance feeds closed-loop weight control per nozzle.',
+    tags: per('AI_Gross'),
+    alarms: ['ALM-017', 'ALM-010', 'ALM-011'],
+    faults: ['LOADCELL_FAULT'],
+    st: 'FB_CheckWeigher (tare-out, weight control)',
   },
-  'pe-reject': {
-    id: 'pe-reject',
-    name: 'Reject exit',
-    designation: '=B5 · x 4.80 m',
-    description: 'Confirms products routed to reject before they drop into the reject chute.',
-    tags: ['DI_PE_Reject'],
-    alarms: ['ALM-011', 'ALM-014'],
-    faults: [],
-    st: 'FB_Counter (fbCountRej)',
+  vision: {
+    id: 'vision',
+    name: 'Cap vision',
+    designation: '=CAM1 · cap presence and skew',
+    description: 'Checks that each cap is present and straight.',
+    tags: ['DI_VisionReady', ...per('DI_VisCapOK')],
+    alarms: ['ALM-019'],
+    faults: ['VISION_FAULT', 'CAP_SLANT'],
+    st: 'PRG_Main (vision)',
   },
-  'bin-a': {
-    id: 'bin-a',
-    name: 'Bin A',
-    designation: '=BN1',
-    description: 'Collection bin with level switch at the configured capacity.',
-    tags: ['DI_LaneA_Full'],
+  reject: {
+    id: 'reject',
+    name: 'Reject station with verification',
+    designation: '=RJ1 · 4 pushers + chute sensor',
+    description: 'Pushes rejected bottles into the locked reject chute. Every reject must be confirmed by the chute sensor within 800 ms or the line aborts (ALM-008).',
+    tags: [...per('DO_RejectPush'), 'DI_RejectPushersHome', 'DI_RejectConfirm'],
     alarms: ['ALM-008'],
-    faults: ['LANE_A_FULL'],
-    st: 'PRG_Main (lane-full rule)',
+    faults: ['REJECT_PUSHER_STUCK'],
+    st: 'FB_RejectVerify',
   },
-  'bin-b': {
-    id: 'bin-b',
-    name: 'Bin B',
-    designation: '=BN2',
-    description: 'Collection bin with level switch at the configured capacity.',
-    tags: ['DI_LaneB_Full'],
-    alarms: ['ALM-008'],
-    faults: ['LANE_B_FULL'],
-    st: 'PRG_Main (lane-full rule)',
-  },
-  'bin-reject': {
-    id: 'bin-reject',
-    name: 'Reject bin',
-    designation: '=BN3',
-    description: 'Receives unknown, ambiguous and rerouted products.',
-    tags: ['DI_PE_Reject'],
-    alarms: [],
-    faults: [],
-    st: '—',
-  },
-  vfd: {
-    id: 'vfd',
-    name: 'Drive cabinet (VFD)',
-    designation: '=U1',
-    description: 'Variable-frequency drive. Ready drops on drive fault and on E-stop or guard loss (modelled safe torque off).',
-    tags: ['DI_DriveReady', 'DI_DriveFault', 'DO_ConveyorRun', 'AO_SpeedRef'],
-    alarms: ['ALM-003'],
-    faults: ['DRIVE_FAULT'],
-    st: 'FB_ConveyorDrive',
-  },
-  air: {
-    id: 'air',
-    name: 'Pneumatic unit',
-    designation: '=PN1',
-    description: 'Regulator and valve island feeding the diverter cylinders.',
-    tags: ['DI_AirHealthy'],
-    alarms: ['ALM-004'],
-    faults: ['LOW_AIR'],
-    st: 'FB_Diverter permissive',
+  outfeed: {
+    id: 'outfeed',
+    name: 'Outfeed and count verification',
+    designation: '=OF1 · table + photoeye',
+    description: 'Good bottles leave on the next index and are counted by the outfeed photoeye. Good is only counted here.',
+    tags: ['DI_OutfeedCount', 'DI_OutfeedFull', 'DO_OutfeedRun'],
+    alarms: ['ALM-009', 'ALM-015'],
+    faults: ['OUTFEED_BLOCKED'],
+    st: 'FB_RejectVerify (outfeed)',
   },
   guard: {
     id: 'guard',
-    name: 'Guard door',
-    designation: '=S1',
-    description: 'Simulated guard monitoring feedback. Illustrative only. Not a safety function.',
-    tags: ['DI_GuardHealthy'],
-    alarms: ['ALM-002'],
-    faults: ['GUARD_OPEN'],
-    st: 'FB_MachineSequence permissive',
+    name: 'Guard doors',
+    designation: '=GD1 · polycarbonate, interlocked',
+    description: 'Door status is feedback from a separate safety system. Opening a door aborts the line. This simulation is not a safety function.',
+    tags: ['DI_DoorsClosed', 'DI_EStopHealthy', 'DI_AirHealthy'],
+    alarms: ['ALM-001', 'ALM-002', 'ALM-005'],
+    faults: ['DOOR_OPEN', 'ESTOP', 'AIR_LOW'],
+    st: 'PRG_Main (abort)',
   },
   beacon: {
     id: 'beacon',
-    name: 'Beacon tower',
-    designation: '=H1',
-    description: 'Green running, amber ready or transitional, red fault. A buzzer sounds while any alarm is unacknowledged.',
+    name: 'Stack light and horn',
+    designation: '=H1 · green / amber / red',
+    description: 'Green: producing. Amber: transitional, held or suspended. Red: aborted or a high alarm present. Horn: unacknowledged medium or higher alarm.',
     tags: ['DO_LampGreen', 'DO_LampAmber', 'DO_LampRed', 'DO_Buzzer'],
     alarms: [],
     faults: [],
-    st: 'PRG_Main (lamps)',
+    st: 'PRG_Main (stack light)',
   },
   hmi: {
     id: 'hmi',
-    name: 'Operator station',
-    designation: '=A1',
-    description: 'Pushbuttons and simulated E-stop feedback. The E-stop is not safety-rated; a real machine needs hardware E-stop circuits.',
-    tags: ['DI_StartPB', 'DI_StopPB', 'DI_ResetPB', 'DI_EStopHealthy'],
-    alarms: ['ALM-001', 'ALM-009'],
-    faults: ['ESTOP', 'BRIDGE_TIMEOUT'],
-    st: 'FB_MachineSequence',
+    name: 'Operator panel',
+    designation: '=HMI1 · this application',
+    description: 'Start, stop and reset pushbuttons. START and RESET only act while an operator is logged in at the HMI.',
+    tags: ['DI_StartPB', 'DI_StopPB', 'DI_ResetPB'],
+    alarms: [],
+    faults: [],
+    st: 'PRG_Main (pushbuttons)',
   },
 };

@@ -1,7 +1,7 @@
 {
  "report": "AutoLine 360 — Virtual FAT report",
  "scope": "VIRTUAL SIMULATION ONLY. Not a live-equipment FAT or SAT. PLC_RUNTIME_VALIDATION=NOT_VERIFIED",
- "executedAt": "2026-12-08T06:10:14.584Z",
+ "executedAt": "2026-12-08T06:29:59.426Z",
  "build": "autoline360@0.1.0 local",
  "summary": {
   "total": 18,

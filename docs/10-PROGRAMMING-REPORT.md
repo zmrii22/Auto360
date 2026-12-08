@@ -43,7 +43,7 @@ The previous machine (a conveyor sorting cell) was replaced as a whole. Nothing 
 | `npm run build` | built; one JS chunk 1,431 kB (397 kB gzip) |
 | `npm run test:e2e` | 23/23 passed (Microsoft Edge via Playwright `channel: msedge`, 4.3 min) |
 | `npm run plc:export` | 72 I/O points, 22 alarms, 3 recipes written |
-| `npm run test:live` | not run: the new build is not deployed yet |
+| `npm run test:live` | 28/28 passed against the deployed site (23 E2E + 5 deployment checks) |
 | ST compile | not run: no PLC compiler available on this machine (BLOCKED) |
 
 ## Defects found and fixed during verification

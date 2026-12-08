@@ -1,0 +1,1060 @@
+{
+ "report": "AutoLine 360 — Virtual FAT report",
+ "scope": "VIRTUAL SIMULATION ONLY. Not a live-equipment FAT or SAT. PLC_RUNTIME_VALIDATION=NOT_VERIFIED",
+ "executedAt": "2026-12-08T06:10:14.584Z",
+ "build": "autoline360@0.1.0 local",
+ "summary": {
+  "total": 18,
+  "pass": 18,
+  "fail": 0,
+  "error": 0
+ },
+ "results": [
+  {
+   "id": "FAT-01",
+   "title": "Healthy start",
+   "requirement": "FR-002",
+   "expected": "PRECHECK then RUNNING; feeder and conveyor enabled",
+   "actual": "9/9 assertions passed · final state RUNNING · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Initial state IDLE",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "START accepted",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Enters PRECHECK",
+     "pass": true,
+     "detail": "PRECHECK"
+    },
+    {
+     "label": "Reaches RUNNING within 3 s",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "DO_ConveyorRun TRUE",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "DO_FeederEnable TRUE",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "AO_SpeedRef = setpoint",
+     "pass": true,
+     "detail": "0.45"
+    },
+    {
+     "label": "Green beacon on",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Belt speed feedback ramps up",
+     "pass": true,
+     "detail": "0.45 m/s"
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING"
+   ],
+   "simDurationMs": 2660,
+   "seed": 101,
+   "traceHash": "cc4dfa99",
+   "evidenceId": "EV-FAT-01-7790e002",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-02",
+   "title": "Normal stop",
+   "requirement": "FR-003",
+   "expected": "Feeder disables, simulated controlled stop, returns IDLE",
+   "actual": "7/7 assertions passed · final state IDLE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Running",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Enters STOPPING",
+     "pass": true,
+     "detail": "STOPPING"
+    },
+    {
+     "label": "Feeder disabled immediately",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Speed reference ramps to zero",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Returns to IDLE within 3 s",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Belt at standstill",
+     "pass": true,
+     "detail": "0"
+    },
+    {
+     "label": "Stays IDLE (no restart)",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "STOPPING",
+    "IDLE"
+   ],
+   "simDurationMs": 12140,
+   "seed": 202,
+   "traceHash": "21e9af1d",
+   "evidenceId": "EV-FAT-02-1cf8fb2b",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-03",
+   "title": "Class A sorting",
+   "requirement": "FR-007, FR-008, FR-009",
+   "expected": "One confirmed A and zero duplicate counts",
+   "actual": "8/8 assertions passed · final state IDLE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Machine reaches RUNNING",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Batch of 1 completes and machine returns to IDLE",
+     "pass": true,
+     "detail": "state IDLE"
+    },
+    {
+     "label": "Entry registered exactly one product",
+     "pass": true,
+     "detail": "entered=1"
+    },
+    {
+     "label": "Exactly one A confirmation",
+     "pass": true,
+     "detail": "{\"acceptedA\":1,\"acceptedB\":0,\"rejected\":0,\"entered\":1,\"rerouted\":0,\"ambiguous\":0,\"untrackedExits\":0,\"purged\":0,\"missedDiverts\":0}"
+    },
+    {
+     "label": "No other destination counted",
+     "pass": true,
+     "detail": "{\"acceptedA\":1,\"acceptedB\":0,\"rejected\":0,\"entered\":1,\"rerouted\":0,\"ambiguous\":0,\"untrackedExits\":0,\"purged\":0,\"missedDiverts\":0}"
+    },
+    {
+     "label": "Product physically in bin A",
+     "pass": true,
+     "detail": "{\"A\":1,\"B\":0,\"REJECT\":0}"
+    },
+    {
+     "label": "No untracked exits / duplicate counts",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Exactly one COUNT event in trace",
+     "pass": true,
+     "detail": "COUNT events=1"
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "STOPPING",
+    "IDLE"
+   ],
+   "simDurationMs": 12360,
+   "seed": 303,
+   "traceHash": "2951ee4e",
+   "evidenceId": "EV-FAT-03-32596408",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-04",
+   "title": "Class B sorting",
+   "requirement": "FR-007, FR-008, FR-009",
+   "expected": "One confirmed B and zero duplicate counts",
+   "actual": "8/8 assertions passed · final state IDLE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Machine reaches RUNNING",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Batch of 1 completes and machine returns to IDLE",
+     "pass": true,
+     "detail": "state IDLE"
+    },
+    {
+     "label": "Entry registered exactly one product",
+     "pass": true,
+     "detail": "entered=1"
+    },
+    {
+     "label": "Exactly one B confirmation",
+     "pass": true,
+     "detail": "{\"acceptedA\":0,\"acceptedB\":1,\"rejected\":0,\"entered\":1,\"rerouted\":0,\"ambiguous\":0,\"untrackedExits\":0,\"purged\":0,\"missedDiverts\":0}"
+    },
+    {
+     "label": "No other destination counted",
+     "pass": true,
+     "detail": "{\"acceptedA\":0,\"acceptedB\":1,\"rejected\":0,\"entered\":1,\"rerouted\":0,\"ambiguous\":0,\"untrackedExits\":0,\"purged\":0,\"missedDiverts\":0}"
+    },
+    {
+     "label": "Product physically in bin B",
+     "pass": true,
+     "detail": "{\"A\":0,\"B\":1,\"REJECT\":0}"
+    },
+    {
+     "label": "No untracked exits / duplicate counts",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Exactly one COUNT event in trace",
+     "pass": true,
+     "detail": "COUNT events=1"
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "STOPPING",
+    "IDLE"
+   ],
+   "simDurationMs": 14140,
+   "seed": 404,
+   "traceHash": "24274450",
+   "evidenceId": "EV-FAT-04-608f0a23",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-05",
+   "title": "Unknown class",
+   "requirement": "FR-010",
+   "expected": "Reject count increments once",
+   "actual": "8/8 assertions passed · final state IDLE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Machine reaches RUNNING",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Batch of 1 completes and machine returns to IDLE",
+     "pass": true,
+     "detail": "state IDLE"
+    },
+    {
+     "label": "Entry registered exactly one product",
+     "pass": true,
+     "detail": "entered=1"
+    },
+    {
+     "label": "Exactly one REJECT confirmation",
+     "pass": true,
+     "detail": "{\"acceptedA\":0,\"acceptedB\":0,\"rejected\":1,\"entered\":1,\"rerouted\":0,\"ambiguous\":0,\"untrackedExits\":0,\"purged\":0,\"missedDiverts\":0}"
+    },
+    {
+     "label": "No other destination counted",
+     "pass": true,
+     "detail": "{\"acceptedA\":0,\"acceptedB\":0,\"rejected\":1,\"entered\":1,\"rerouted\":0,\"ambiguous\":0,\"untrackedExits\":0,\"purged\":0,\"missedDiverts\":0}"
+    },
+    {
+     "label": "Product physically in bin REJECT",
+     "pass": true,
+     "detail": "{\"A\":0,\"B\":0,\"REJECT\":1}"
+    },
+    {
+     "label": "No untracked exits / duplicate counts",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Exactly one COUNT event in trace",
+     "pass": true,
+     "detail": "COUNT events=1"
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "STOPPING",
+    "IDLE"
+   ],
+   "simDurationMs": 15080,
+   "seed": 505,
+   "traceHash": "ebc1e2d4",
+   "evidenceId": "EV-FAT-05-e0174ec0",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-06",
+   "title": "100 seeded items",
+   "requirement": "FR-006, FR-009, NFR-001",
+   "expected": "Count tally consistent; no duplicate exits",
+   "actual": "11/11 assertions passed · final state IDLE · alarms [none] · Truth A/B/other = 37/43/20",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Running",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Batch completes",
+     "pass": true,
+     "detail": "state=IDLE t=130840 ms"
+    },
+    {
+     "label": "100 products released with unique IDs",
+     "pass": true,
+     "detail": "released=100, unique=100"
+    },
+    {
+     "label": "100 entries registered",
+     "pass": true,
+     "detail": "entered=100"
+    },
+    {
+     "label": "A + B + Reject = 100",
+     "pass": true,
+     "detail": "{\"acceptedA\":37,\"acceptedB\":43,\"rejected\":20,\"entered\":100,\"rerouted\":0,\"ambiguous\":0,\"untrackedExits\":0,\"purged\":0,\"missedDiverts\":0}"
+    },
+    {
+     "label": "Accepted A equals true class A",
+     "pass": true,
+     "detail": "A 37 vs truth 37"
+    },
+    {
+     "label": "Accepted B equals true class B",
+     "pass": true,
+     "detail": "B 43 vs truth 43"
+    },
+    {
+     "label": "Rejects equal unknown products",
+     "pass": true,
+     "detail": "rej 20 vs truth 20"
+    },
+    {
+     "label": "Bins match counters (physical = logical)",
+     "pass": true,
+     "detail": "{\"A\":37,\"B\":43,\"REJECT\":20}"
+    },
+    {
+     "label": "No untracked exits or missed diverts",
+     "pass": true,
+     "detail": "{\"acceptedA\":37,\"acceptedB\":43,\"rejected\":20,\"entered\":100,\"rerouted\":0,\"ambiguous\":0,\"untrackedExits\":0,\"purged\":0,\"missedDiverts\":0}"
+    },
+    {
+     "label": "No alarms raised",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "STOPPING",
+    "IDLE"
+   ],
+   "simDurationMs": 130840,
+   "seed": 4242,
+   "traceHash": "f28c4c6e",
+   "evidenceId": "EV-FAT-06-1403bddf",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-07",
+   "title": "Conveyor jam",
+   "requirement": "FR-004, FR-014",
+   "expected": "Fault ALM-005 and outputs disabled; no automatic restart",
+   "actual": "10/10 assertions passed · final state IDLE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Running",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "FAULT within 3 s",
+     "pass": true,
+     "detail": "FAULT"
+    },
+    {
+     "label": "ALM-005 raised",
+     "pass": true,
+     "detail": "ALM-005"
+    },
+    {
+     "label": "Simulated outputs at safe defaults",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Red beacon on",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Jam cleared at standstill",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "RESET accepted",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Returns to IDLE",
+     "pass": true,
+     "detail": "IDLE"
+    },
+    {
+     "label": "Tracking purged on reset",
+     "pass": true,
+     "detail": "0 slots"
+    },
+    {
+     "label": "No automatic restart",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "FAULT",
+    "IDLE"
+   ],
+   "simDurationMs": 13960,
+   "seed": 707,
+   "traceHash": "a6ec45b4",
+   "evidenceId": "EV-FAT-07-1ee0c20a",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-08",
+   "title": "Drive fault",
+   "requirement": "FR-004, FR-005",
+   "expected": "ALM-003, outputs disabled, latched",
+   "actual": "8/8 assertions passed · final state FAULT · alarms [ALM-003]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Running",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "FAULT within 2 scans",
+     "pass": true,
+     "detail": "FAULT"
+    },
+    {
+     "label": "ALM-003 raised",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "All motion outputs FALSE / 0",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Buzzer on while unacknowledged",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Fault remains latched after root cause clears",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Buzzer silenced by ACK",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Still FAULT after ACK alone",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "FAULT"
+   ],
+   "simDurationMs": 6700,
+   "seed": 808,
+   "traceHash": "e0824f60",
+   "evidenceId": "EV-FAT-08-a3d4450e",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-09",
+   "title": "Low air",
+   "requirement": "FR-014",
+   "expected": "ALM-004, outputs disabled, belt stops",
+   "actual": "5/5 assertions passed · final state FAULT · alarms [ALM-004]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Running",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "FAULT",
+     "pass": true,
+     "detail": "FAULT"
+    },
+    {
+     "label": "ALM-004 raised",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Safe simulated outputs",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Belt at standstill within 1.5 s",
+     "pass": true,
+     "detail": "0"
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "FAULT"
+   ],
+   "simDurationMs": 6160,
+   "seed": 909,
+   "traceHash": "6245e826",
+   "evidenceId": "EV-FAT-09-c468c405",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-10",
+   "title": "Guard interrupted",
+   "requirement": "FR-004, FR-005",
+   "expected": "ALM-002, deliberate reset and restart required",
+   "actual": "9/9 assertions passed · final state RUNNING · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Running",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "FAULT with ALM-002",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Drive ready dropped (STO model)",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "RESET refused while guard open",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "RESET refused before ACK",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "RESET accepted after ACK",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "IDLE after reset",
+     "pass": true,
+     "detail": "IDLE"
+    },
+    {
+     "label": "Reset alone does not restart",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Explicit START restarts",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "FAULT",
+    "IDLE",
+    "PRECHECK",
+    "RUNNING"
+   ],
+   "simDurationMs": 9360,
+   "seed": 1010,
+   "traceHash": "e53ab977",
+   "evidenceId": "EV-FAT-10-d7535ffc",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-11",
+   "title": "Photoeye stuck",
+   "requirement": "FR-014",
+   "expected": "ALM-006 after dwell threshold (2.5 s)",
+   "actual": "5/5 assertions passed · final state FAULT · alarms [ALM-006]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Running",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "No ALM-006 before dwell limit",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "ALM-006 raised",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Raised at ≥ 2.5 s dwell",
+     "pass": true,
+     "detail": "2500 ms"
+    },
+    {
+     "label": "Machine in FAULT",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "FAULT"
+   ],
+   "simDurationMs": 4160,
+   "seed": 1111,
+   "traceHash": "a6c89c32",
+   "evidenceId": "EV-FAT-11-0d9083fd",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-12",
+   "title": "Diverter timeout",
+   "requirement": "FR-014",
+   "expected": "ALM-007 with correct actuator",
+   "actual": "6/6 assertions passed · final state FAULT · alarms [ALM-007]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Running",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "FAULT within 20 s",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "ALM-007 raised",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Detail names diverter A",
+     "pass": true,
+     "detail": "Diverter A: extend command without DI_DivA_Extended within 600 ms"
+    },
+    {
+     "label": "Detail does not blame diverter B",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Safe outputs",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "FAULT"
+   ],
+   "simDurationMs": 7460,
+   "seed": 1212,
+   "traceHash": "fd676007",
+   "evidenceId": "EV-FAT-12-dc28d920",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-13",
+   "title": "Bridge heartbeat stale",
+   "requirement": "FR-014, NFR-005",
+   "expected": "Disconnected and simulated safe defaults",
+   "actual": "8/8 assertions passed · final state IDLE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Running",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Link still within heartbeat tolerance at 0.5 s",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "ALM-009 raised within 1.2 s",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Connection reported DISCONNECTED",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Machine FAULT",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Plant received safe defaults (belt stopped)",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Reconnected",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Manual restart required (IDLE)",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "FAULT",
+    "IDLE"
+   ],
+   "simDurationMs": 9780,
+   "seed": 1313,
+   "traceHash": "f7e2395e",
+   "evidenceId": "EV-FAT-13-5aca2a39",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-14",
+   "title": "Held START / double click",
+   "requirement": "FR-002",
+   "expected": "One transition only",
+   "actual": "5/5 assertions passed · final state RUNNING · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "First START accepted",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Double click in the same scan yields one edge",
+     "pass": true,
+     "detail": "r2 accepted=true"
+    },
+    {
+     "label": "START during PRECHECK rejected",
+     "pass": true,
+     "detail": "machine is PRECHECK; START is only accepted from IDLE"
+    },
+    {
+     "label": "Held pushbutton produces exactly one start transition",
+     "pass": true,
+     "detail": "1"
+    },
+    {
+     "label": "Machine RUNNING once",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "STOPPING",
+    "IDLE",
+    "PRECHECK",
+    "RUNNING"
+   ],
+   "simDurationMs": 6660,
+   "seed": 1414,
+   "traceHash": "1a9a73ed",
+   "evidenceId": "EV-FAT-14-0b5c0822",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-15",
+   "title": "Recovery",
+   "requirement": "FR-005",
+   "expected": "Reset returns to IDLE, never auto restart",
+   "actual": "5/5 assertions passed · final state RUNNING · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Running",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "RESET accepted",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "IDLE after RESET",
+     "pass": true,
+     "detail": "IDLE"
+    },
+    {
+     "label": "Held START through reset does not restart",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Fresh START edge required and works",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING",
+    "FAULT",
+    "IDLE",
+    "PRECHECK",
+    "RUNNING"
+   ],
+   "simDurationMs": 7480,
+   "seed": 1515,
+   "traceHash": "ea3cee7f",
+   "evidenceId": "EV-FAT-15-eab459b3",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-16",
+   "title": "Seeded replay",
+   "requirement": "FR-016, NFR-001",
+   "expected": "Identical logical trace",
+   "actual": "4/4 assertions passed · final state IDLE · alarms [none] · Logical hash 70281ac7, counters {\"acceptedA\":3,\"acceptedB\":7,\"rejected\":0,\"entered\":14,\"rerouted\":0,\"ambiguous\":0,\"untrackedExits\":0,\"purged\":4,\"missedDiverts\":0}",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Run 1 and run 2 logical hashes equal",
+     "pass": true,
+     "detail": "70281ac7 / 70281ac7"
+    },
+    {
+     "label": "Counters identical",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Replay from exported trace reproduces hash",
+     "pass": true,
+     "detail": "70281ac7"
+    },
+    {
+     "label": "Different seed gives a different trace (sanity)",
+     "pass": true,
+     "detail": "10033d88"
+    }
+   ],
+   "stateSequence": [
+    "IDLE"
+   ],
+   "simDurationMs": 0,
+   "seed": 1616,
+   "traceHash": "cd71767a",
+   "evidenceId": "EV-FAT-16-c19c8a16",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-17",
+   "title": "Manual jog in AUTO",
+   "requirement": "FR-001, FR-023",
+   "expected": "Rejected without action",
+   "actual": "7/7 assertions passed · final state IDLE · alarms [none]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Jog rejected in AUTO",
+     "pass": true,
+     "detail": "manual jog requires MANUAL mode (mode is AUTO)"
+    },
+    {
+     "label": "No actuator movement",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Conveyor jog rejected in AUTO",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Switch to MANUAL in IDLE accepted",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "START rejected in MANUAL",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Jog accepted in MANUAL (positive control)",
+     "pass": true,
+     "detail": "cylA=1.00"
+    },
+    {
+     "label": "Jog is time-bounded (cylinder home)",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE"
+   ],
+   "simDurationMs": 2800,
+   "seed": 1717,
+   "traceHash": "ef26fc31",
+   "evidenceId": "EV-FAT-17-188a9c74",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  },
+  {
+   "id": "FAT-18",
+   "title": "Invalid speed",
+   "requirement": "FR-022, ALM-012",
+   "expected": "Rejected with operator explanation; no state change",
+   "actual": "9/9 assertions passed · final state RUNNING · alarms [ALM-012]",
+   "status": "PASS",
+   "assertions": [
+    {
+     "label": "Running",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "5.0 m/s rejected",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Explanation names permitted range",
+     "pass": true,
+     "detail": "speedSetpoint = 5 m/s rejected: permitted range 0.1–0.8 m/s. Value preserved at 0.45 m/s"
+    },
+    {
+     "label": "Setpoint preserved",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "ALM-012 warning raised",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "-1 m/s rejected",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Malformed payload rejected by schema",
+     "pass": true,
+     "detail": "SET_SPEED: value must be a finite number"
+    },
+    {
+     "label": "Machine still RUNNING (no state change)",
+     "pass": true,
+     "detail": ""
+    },
+    {
+     "label": "Valid change accepted",
+     "pass": true,
+     "detail": ""
+    }
+   ],
+   "stateSequence": [
+    "IDLE",
+    "PRECHECK",
+    "RUNNING"
+   ],
+   "simDurationMs": 820,
+   "seed": 1818,
+   "traceHash": "84a57e06",
+   "evidenceId": "EV-FAT-18-f5ec1f29",
+   "scope": "VIRTUAL_SIMULATION_ONLY"
+  }
+ ]
+}

@@ -1,0 +1,66 @@
+{
+  "format": "autoline360-modbus-map",
+  "mappingVersion": "0.2.0",
+  "status": "EXAMPLE_ONLY_NOT_TESTED",
+  "bridgeEnabledByDefault": false,
+  "bindHost": "127.0.0.1",
+  "allowExternalBind": false,
+  "autoScan": false,
+  "commandsEnabledByDefault": false,
+  "notes": [
+    "Example only. No bridge is shipped or running in this project, and nothing has been tested against a device.",
+    "Offsets are ZERO-BASED PDU offsets. Vendor tools often display 1-based or 0xxxx/1xxxx/3xxxx/4xxxx notation; convert explicitly and record it in the vendor validation checklist (docs/09-COMMUNICATIONS.md).",
+    "32-bit values use two consecutive registers. Word order must be confirmed per device; it is stated per entry, never assumed in domain logic.",
+    "Writes to coils are deliberately absent: outputs are owned by the controller. Commands go through validated holding-register pulses only, and only when a qualified engineer enables them."
+  ],
+  "addressing": {
+    "base": "ZERO_BASED_PDU",
+    "defaultUnitId": 1,
+    "realEncoding": "IEEE754_FLOAT32",
+    "defaultWordOrder": "HIGH_WORD_FIRST"
+  },
+  "discreteInputs": [
+    { "tag": "DI_EStopHealthy", "offset": 0 },
+    { "tag": "DI_GuardHealthy", "offset": 1 },
+    { "tag": "DI_AirHealthy", "offset": 2 },
+    { "tag": "DI_DriveReady", "offset": 3 },
+    { "tag": "DI_DriveFault", "offset": 4 },
+    { "tag": "DI_PE_Entry", "offset": 5 },
+    { "tag": "DI_PE_Classify", "offset": 6 },
+    { "tag": "DI_ClassA", "offset": 7 },
+    { "tag": "DI_ClassB", "offset": 8 },
+    { "tag": "DI_PE_ExitA", "offset": 9 },
+    { "tag": "DI_PE_ExitB", "offset": 10 },
+    { "tag": "DI_PE_Reject", "offset": 11 },
+    { "tag": "DI_DivA_Home", "offset": 12 },
+    { "tag": "DI_DivA_Extended", "offset": 13 },
+    { "tag": "DI_DivB_Home", "offset": 14 },
+    { "tag": "DI_DivB_Extended", "offset": 15 },
+    { "tag": "DI_LaneA_Full", "offset": 16 },
+    { "tag": "DI_LaneB_Full", "offset": 17 }
+  ],
+  "coilsReadOnlyStatus": [
+    { "tag": "DO_ConveyorRun", "offset": 0, "access": "READ" },
+    { "tag": "DO_FeederEnable", "offset": 1, "access": "READ" },
+    { "tag": "DO_DivA_Extend", "offset": 2, "access": "READ" },
+    { "tag": "DO_DivB_Extend", "offset": 3, "access": "READ" },
+    { "tag": "DO_LampGreen", "offset": 4, "access": "READ" },
+    { "tag": "DO_LampAmber", "offset": 5, "access": "READ" },
+    { "tag": "DO_LampRed", "offset": 6, "access": "READ" },
+    { "tag": "DO_Buzzer", "offset": 7, "access": "READ" }
+  ],
+  "inputRegisters": [
+    { "tag": "AI_ActualSpeed", "offset": 0, "count": 2, "type": "REAL", "unit": "m/s", "wordOrder": "HIGH_WORD_FIRST" },
+    { "tag": "AI_EncoderPulses", "offset": 2, "count": 2, "type": "DINT", "unit": "pulses", "wordOrder": "HIGH_WORD_FIRST" },
+    { "tag": "AO_SpeedRef", "offset": 4, "count": 2, "type": "REAL", "unit": "m/s", "wordOrder": "HIGH_WORD_FIRST" },
+    { "tag": "HMI_State", "offset": 6, "count": 1, "type": "USINT", "enum": "E_MachineState" },
+    { "tag": "HMI_FirstFault", "offset": 7, "count": 1, "type": "USINT", "enum": "E_AlarmCode" },
+    { "tag": "HMI_CountA", "offset": 8, "count": 2, "type": "UDINT", "wordOrder": "HIGH_WORD_FIRST" },
+    { "tag": "HMI_CountB", "offset": 10, "count": 2, "type": "UDINT", "wordOrder": "HIGH_WORD_FIRST" },
+    { "tag": "HMI_CountReject", "offset": 12, "count": 2, "type": "UDINT", "wordOrder": "HIGH_WORD_FIRST" }
+  ],
+  "holdingRegisters": [
+    { "tag": "HMI_HeartbeatCounter", "offset": 0, "count": 2, "type": "UDINT", "access": "WRITE", "wordOrder": "HIGH_WORD_FIRST", "note": "Bridge increments at least every 500 ms; PLC raises ALM-009 after 1 s without change." },
+    { "tag": "HMI_CommandWord", "offset": 2, "count": 1, "type": "WORD", "access": "WRITE", "enabledByDefault": false, "bits": { "0": "HMI_StartPulse", "1": "HMI_StopPulse", "2": "HMI_ResetPulse", "3": "HMI_AcknowledgeAlarm" }, "note": "Pulse bits; the PLC clears them after one scan. Disabled unless explicitly approved." }
+  ]
+}

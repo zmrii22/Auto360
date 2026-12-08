@@ -1,0 +1,42 @@
+{
+  "name": "autoline-360",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AutoLine 360 — browser-based industrial conveyor sorting simulator, virtual controller and operator HMI. SIMULATION ONLY: not connected to industrial hardware.",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "npm run dev -w @autoline/web",
+    "build": "npm run build -w @autoline/web",
+    "preview": "npm run preview -w @autoline/web",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "fat": "vitest run packages/simulation/test/fat.test.ts",
+    "fat:report": "node --experimental-transform-types --no-warnings scripts/fat-report.ts",
+    "plc:export": "node --experimental-transform-types --no-warnings scripts/export-plc-artifacts.ts",
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@playwright/test": "1.65.2",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.187.0",
+    "eslint": "^10.0.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^16.0.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@autoline/controller",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic TypeScript virtual controller (scan cycle, state machine, timers, tracking, alarms). Mirrors plc/*.st but is NOT an IEC 61131-3 runtime.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@autoline/contracts": "0.1.0"
+  }
+}

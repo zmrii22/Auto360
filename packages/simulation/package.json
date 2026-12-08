@@ -1,0 +1,15 @@
+{
+  "name": "@autoline/simulation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Fixed-step simulation pipeline, trace recorder, seeded replay, scenarios and the virtual FAT runner.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@autoline/contracts": "0.1.0",
+    "@autoline/controller": "0.1.0",
+    "@autoline/mechanics": "0.1.0"
+  }
+}

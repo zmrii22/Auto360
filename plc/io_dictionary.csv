@@ -1,0 +1,33 @@
+tag,signal_class,iec_type,meaning,default,unit,simulated_source,physical_address,hardware_validated
+DI_StartPB,DI,BOOL,Start pushbutton,FALSE,,Operator panel (simulated),,NO
+DI_StopPB,DI,BOOL,Normal stop pushbutton,FALSE,,Operator panel (simulated),,NO
+DI_ResetPB,DI,BOOL,Reset pushbutton,FALSE,,Operator panel (simulated),,NO
+DI_GuardHealthy,DI,BOOL,Simulated guard/safety system status,TRUE,,Guard door model,,NO
+DI_EStopHealthy,DI,BOOL,Simulated E-stop status feedback (not safety-rated),TRUE,,E-stop model,,NO
+DI_AirHealthy,DI,BOOL,Air pressure above threshold,TRUE,,Pneumatic unit model,,NO
+DI_DriveReady,DI,BOOL,VFD ready,TRUE,,Drive model,,NO
+DI_DriveFault,DI,BOOL,VFD fault,FALSE,,Drive model,,NO
+DI_PE_Entry,DI,BOOL,Entry photoeye (x=0.60 m),FALSE,,Beam vs product geometry,,NO
+DI_PE_Classify,DI,BOOL,Classifier photoeye (x=1.25 m),FALSE,,Beam vs product geometry,,NO
+DI_ClassA,DI,BOOL,Classifier: type A bit,FALSE,,Vision classifier model,,NO
+DI_ClassB,DI,BOOL,Classifier: type B bit,FALSE,,Vision classifier model,,NO
+DI_PE_ExitA,DI,BOOL,Lane A exit confirmation,FALSE,,Lane A beam,,NO
+DI_PE_ExitB,DI,BOOL,Lane B exit confirmation,FALSE,,Lane B beam,,NO
+DI_PE_Reject,DI,BOOL,Reject exit confirmation (x=4.80 m),FALSE,,Reject beam,,NO
+DI_DivA_Home,DI,BOOL,Diverter A cylinder home,TRUE,,Cylinder A reed switch model,,NO
+DI_DivA_Extended,DI,BOOL,Diverter A cylinder extended,FALSE,,Cylinder A reed switch model,,NO
+DI_DivB_Home,DI,BOOL,Diverter B cylinder home,TRUE,,Cylinder B reed switch model,,NO
+DI_DivB_Extended,DI,BOOL,Diverter B cylinder extended,FALSE,,Cylinder B reed switch model,,NO
+DI_LaneA_Full,DI,BOOL,Lane A bin full,FALSE,,Bin A level model,,NO
+DI_LaneB_Full,DI,BOOL,Lane B bin full,FALSE,,Bin B level model,,NO
+AI_ActualSpeed,AI,REAL,Measured belt speed,0,m/s,Drive model ramp,,NO
+AI_EncoderPulses,AI,DINT,Accumulated belt encoder pulses (1000 / m),0,pulses,Belt encoder model,,NO
+DO_ConveyorRun,DO,BOOL,Drive run command,FALSE,,Virtual controller,,NO
+DO_FeederEnable,DO,BOOL,Feeder enable,FALSE,,Virtual controller,,NO
+DO_DivA_Extend,DO,BOOL,Diverter A extend solenoid,FALSE,,Virtual controller,,NO
+DO_DivB_Extend,DO,BOOL,Diverter B extend solenoid,FALSE,,Virtual controller,,NO
+DO_LampGreen,DO,BOOL,Beacon green — running,FALSE,,Virtual controller,,NO
+DO_LampAmber,DO,BOOL,Beacon amber — ready / transitional,FALSE,,Virtual controller,,NO
+DO_LampRed,DO,BOOL,Beacon red — fault,FALSE,,Virtual controller,,NO
+DO_Buzzer,DO,BOOL,Audible alert (unacknowledged alarm),FALSE,,Virtual controller,,NO
+AO_SpeedRef,AO,REAL,Drive speed reference,0,m/s,Virtual controller,,NO

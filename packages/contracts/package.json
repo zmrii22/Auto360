@@ -1,0 +1,10 @@
+{
+  "name": "@autoline/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Typed I/O dictionary, alarm definitions, command/snapshot schemas and machine layout for AutoLine 360.",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

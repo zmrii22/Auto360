@@ -1,0 +1,13 @@
+{
+  "name": "@autoline/mechanics",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Virtual plant: belt drive with ramps, encoder, feeder, photoeyes, pneumatic diverters, lanes, bins and fault injection.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@autoline/contracts": "0.1.0"
+  }
+}

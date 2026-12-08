@@ -1,0 +1,299 @@
+{
+ "format": "autoline360-io-dictionary",
+ "version": 1,
+ "status": "LOGICAL_TAGS_ONLY_NOT_HARDWARE_VALIDATED",
+ "note": "Logical signals for the simulated cell. No terminal numbers, voltages or wiring are specified; those require a qualified engineer.",
+ "points": [
+  {
+   "tag": "DI_StartPB",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Start pushbutton",
+   "default": false,
+   "simulatedSource": "Operator panel (simulated)",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_StopPB",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Normal stop pushbutton",
+   "default": false,
+   "simulatedSource": "Operator panel (simulated)",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_ResetPB",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Reset pushbutton",
+   "default": false,
+   "simulatedSource": "Operator panel (simulated)",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_GuardHealthy",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Simulated guard/safety system status",
+   "default": true,
+   "simulatedSource": "Guard door model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_EStopHealthy",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Simulated E-stop status feedback (not safety-rated)",
+   "default": true,
+   "simulatedSource": "E-stop model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_AirHealthy",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Air pressure above threshold",
+   "default": true,
+   "simulatedSource": "Pneumatic unit model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_DriveReady",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "VFD ready",
+   "default": true,
+   "simulatedSource": "Drive model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_DriveFault",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "VFD fault",
+   "default": false,
+   "simulatedSource": "Drive model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_PE_Entry",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Entry photoeye (x=0.60 m)",
+   "default": false,
+   "simulatedSource": "Beam vs product geometry",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_PE_Classify",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Classifier photoeye (x=1.25 m)",
+   "default": false,
+   "simulatedSource": "Beam vs product geometry",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_ClassA",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Classifier: type A bit",
+   "default": false,
+   "simulatedSource": "Vision classifier model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_ClassB",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Classifier: type B bit",
+   "default": false,
+   "simulatedSource": "Vision classifier model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_PE_ExitA",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Lane A exit confirmation",
+   "default": false,
+   "simulatedSource": "Lane A beam",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_PE_ExitB",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Lane B exit confirmation",
+   "default": false,
+   "simulatedSource": "Lane B beam",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_PE_Reject",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Reject exit confirmation (x=4.80 m)",
+   "default": false,
+   "simulatedSource": "Reject beam",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_DivA_Home",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Diverter A cylinder home",
+   "default": true,
+   "simulatedSource": "Cylinder A reed switch model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_DivA_Extended",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Diverter A cylinder extended",
+   "default": false,
+   "simulatedSource": "Cylinder A reed switch model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_DivB_Home",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Diverter B cylinder home",
+   "default": true,
+   "simulatedSource": "Cylinder B reed switch model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_DivB_Extended",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Diverter B cylinder extended",
+   "default": false,
+   "simulatedSource": "Cylinder B reed switch model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_LaneA_Full",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Lane A bin full",
+   "default": false,
+   "simulatedSource": "Bin A level model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DI_LaneB_Full",
+   "signalClass": "DI",
+   "iecType": "BOOL",
+   "meaning": "Lane B bin full",
+   "default": false,
+   "simulatedSource": "Bin B level model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_ActualSpeed",
+   "signalClass": "AI",
+   "iecType": "REAL",
+   "meaning": "Measured belt speed",
+   "default": 0,
+   "unit": "m/s",
+   "simulatedSource": "Drive model ramp",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AI_EncoderPulses",
+   "signalClass": "AI",
+   "iecType": "DINT",
+   "meaning": "Accumulated belt encoder pulses (1000 / m)",
+   "default": 0,
+   "unit": "pulses",
+   "simulatedSource": "Belt encoder model",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_ConveyorRun",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Drive run command",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_FeederEnable",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Feeder enable",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_DivA_Extend",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Diverter A extend solenoid",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_DivB_Extend",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Diverter B extend solenoid",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_LampGreen",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Beacon green — running",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_LampAmber",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Beacon amber — ready / transitional",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_LampRed",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Beacon red — fault",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "DO_Buzzer",
+   "signalClass": "DO",
+   "iecType": "BOOL",
+   "meaning": "Audible alert (unacknowledged alarm)",
+   "default": false,
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  },
+  {
+   "tag": "AO_SpeedRef",
+   "signalClass": "AO",
+   "iecType": "REAL",
+   "meaning": "Drive speed reference",
+   "default": 0,
+   "unit": "m/s",
+   "simulatedSource": "Virtual controller",
+   "hardwareValidated": "NO"
+  }
+ ]
+}

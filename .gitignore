@@ -1,0 +1,14 @@
+node_modules/
+dist/
+apps/web/dist/
+test-results/
+playwright-report/
+*.log
+.env
+.env.*
+.vite/
+.DS_Store
+Thumbs.db
+# Original hand-off archives stay local
+*.zip
+*.docx

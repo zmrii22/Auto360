@@ -28,6 +28,6 @@
     "tests/**/*",
     "scripts/**/*",
     "vitest.config.ts",
-    "playwright.config.ts"
+    "playwright.config.ts", "playwright.live.config.ts"
   ]
 }

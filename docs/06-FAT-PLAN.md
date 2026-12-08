@@ -53,6 +53,40 @@
   - FAT runner 18/18
   - mobile layout
 
+## Browser test cases
+
+`tests/e2e/operations.spec.ts`: operator paths through the real HMI controls. Each runs locally (`npm run test:e2e`) and against the published site (`npm run test:live`).
+
+| ID | Case | Traces to |
+|---|---|---|
+| TC-01 | Double-clicked START gives exactly one IDLE → PRECHECK transition | FR-002, FAT-14 |
+| TC-02 | F2 starts, F3 stops | FR-024 |
+| TC-03 | STOP drops the feeder at once; belt reaches standstill, then IDLE | FR-003 |
+| TC-04 | Sim E-stop → FAULT, ALM-001, motion outputs off, red lamp | FR-004 |
+| TC-05 | ACK silences the buzzer but leaves the machine in FAULT | FR-005 |
+| TC-06 | Nav badge counts unacknowledged alarms; Alarms page lists them | FR-013 |
+| TC-07 | Jam → ALM-005; after recovery stays IDLE | FAT-07 |
+| TC-08 | Jog disabled in AUTO, with the reason given | FR-001, FAT-17 |
+| TC-09 | Jog in MANUAL extends the diverter and returns it home | FR-023 |
+| TC-10 | Mode change refused while running | FR-001 |
+| TC-11 | Speed 5 m/s previewed as out of range, refused, old value kept, ALM-012 | FR-022, FAT-18 |
+| TC-12 | Speed 0.6 m/s accepted; drive reference follows | FR-022 |
+| TC-13 | Trace downloads and replays to the recorded hash | FR-016, NFR-001 |
+| TC-14 | Pause freezes sim time; Tick advances exactly one 20 ms scan | NFR-002 |
+| TC-15 | Every screen opens directly from its URL | FR-012 |
+
+`tests/live/deployment.spec.ts`: checks on the published site only (`npm run test:live`).
+
+| ID | Case |
+|---|---|
+| LV-01 | Served over HTTPS; title, description and badge say simulation |
+| LV-02 | Every asset loads from the same origin under `/Auto360/`, with no failed responses |
+| LV-03 | No WebSocket and no API calls while the machine runs (static only) |
+| LV-04 | A deep link survives a full reload |
+| LV-05 | A reload starts a fresh simulation in IDLE (NFR-005) |
+
+Last run (2026-12-08): local 22/22, live 27/27.
+
 ## What it would take to make this a real FAT
 
 1. Compile and run the ST on a real PLC runtime ([12-PLC-VALIDATION-STATUS](12-PLC-VALIDATION-STATUS.md)).

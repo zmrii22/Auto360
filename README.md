@@ -56,7 +56,8 @@ npm run dev          # http://127.0.0.1:5173
 | `npm test` | Vitest: controller, tracking, alarms, plant, replay, 18 FAT | 94/94 passed |
 | `npm run fat:report` | Writes `docs/evidence/fat/*.csv/json` | 18/18 PASS (virtual) |
 | `npm run build` | Static production build to `apps/web/dist` | OK |
-| `npm run test:e2e` | Playwright against the build, using the installed Microsoft Edge | 7/7 passed |
+| `npm run test:e2e` | Playwright against the local build, using the installed Microsoft Edge | 22/22 passed |
+| `npm run test:live` | Same 22 tests + 5 deployment checks against https://zmrii22.github.io/Auto360/ | 27/27 passed |
 | `npm run verify` | typecheck + lint + test + build | OK |
 
 E2E uses `channel: 'msedge'`, so no browser download is needed. In CI it uses Chromium (`PW_CHANNEL=chromium`).

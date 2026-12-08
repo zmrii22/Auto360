@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
  * virtual machine; nothing touches a network device or real equipment.
  */
 
-const SHOTS = 'docs/evidence/screenshots';
+import { SHOTS } from './helpers.ts';
 
 async function open(page: Page, hash = '/overview') {
   const errors: string[] = [];

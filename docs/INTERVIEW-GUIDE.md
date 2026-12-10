@@ -20,6 +20,11 @@ A guide for walking an interviewer through the project in about ten minutes, wit
 | 8–9 | Audit trail: verify chain | Every action, including denied ones, is hash-chained. FAT-19 proves that an edited entry is detected. |
 | 9–10 | FAT page: run all | 24/24 PASS, labelled virtual only. Then show `plc/codesys/` and `docs/12-PLC-VALIDATION-STATUS.md`. |
 
+**If they want the PLC or the operator side** (2 minutes each):
+
+- **PLC online page.** Open `PRG_Main` in ST: the value boxes and the highlighted CASE step follow the running line. Click a variable to add it to the watch table. Switch to LD and inject Guard door open: the green-lamp rung drops and the red-lamp rung goes true. Say plainly: "This is a simulated online view. The values come from my TypeScript controller, the ST is not executed, and `PLC_RUNTIME_VALIDATION=NOT_VERIFIED`."
+- **Operator page.** Start from STOPPED with no login. The "What to do now" panel walks a new operator through log-in, batch, RESET and START, then through abort recovery with one button per step. The point to make: the screen tells the worker what to do next in plain words, and the controller still decides whether each command is allowed.
+
 ## Questions you will be asked
 
 **Has this run on a real PLC?**

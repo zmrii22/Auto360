@@ -1,6 +1,7 @@
 import {
   Activity,
   BellRing,
+  Binary,
   ClipboardCheck,
   ClipboardList,
   Cpu,
@@ -15,6 +16,7 @@ import {
   PanelBottomOpen,
   Pill,
   Settings,
+  UserRound,
   Wrench,
   X,
   type LucideIcon,
@@ -32,7 +34,9 @@ import { FatRunner } from './pages/FatRunner.tsx';
 import { IoDiagnostics } from './pages/IoDiagnostics.tsx';
 import { Line } from './pages/Line.tsx';
 import { Maintenance } from './pages/Maintenance.tsx';
+import { Operator } from './pages/Operator.tsx';
 import { Overview } from './pages/Overview.tsx';
+import { PlcOnline } from './pages/PlcOnline.tsx';
 import { Quality } from './pages/Quality.tsx';
 import { SettingsPage } from './pages/Settings.tsx';
 import { openLogin } from './runtime/dialogs.ts';
@@ -41,15 +45,17 @@ import { setPref } from './runtime/prefs.ts';
 import { runtime } from './runtime/runtime.ts';
 import { ModeMark, StateMark, fmtTime } from './ui/kit.tsx';
 
-type PageId = 'overview' | 'line' | 'batch' | 'quality' | 'maintenance' | 'io' | 'alarms' | 'audit' | 'settings' | 'fat' | 'arch';
+type PageId = 'operator' | 'overview' | 'plc' | 'line' | 'batch' | 'quality' | 'maintenance' | 'io' | 'alarms' | 'audit' | 'settings' | 'fat' | 'arch';
 
 const PAGES: Array<{ id: PageId; label: string; icon: LucideIcon }> = [
+  { id: 'operator', label: 'Operator', icon: UserRound },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'line', label: 'Line', icon: Activity },
   { id: 'batch', label: 'Batch', icon: ClipboardList },
   { id: 'quality', label: 'Quality', icon: Gauge },
   { id: 'maintenance', label: 'Maint.', icon: Wrench },
   { id: 'io', label: 'I/O', icon: Cpu },
+  { id: 'plc', label: 'PLC', icon: Binary },
   { id: 'alarms', label: 'Alarms', icon: BellRing },
   { id: 'audit', label: 'Audit', icon: FileLock2 },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -118,6 +124,12 @@ export function App() {
 
   let body: ReactNode;
   switch (page) {
+    case 'operator':
+      body = <Operator />;
+      break;
+    case 'plc':
+      body = <PlcOnline />;
+      break;
     case 'overview':
       body = <Overview prefs={prefs} onOpenAlarms={() => go('alarms')} onOpenBatch={() => go('batch')} />;
       break;

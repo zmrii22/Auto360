@@ -44,8 +44,10 @@ Recipes, weights and timings are plausible demonstration values, not data for a 
   - batches and the electronic batch record: reconciliation, deviations, setpoint changes with reasons
   - e-signatures "performed" and "released"; the releaser must be a different person
   - OEE
-- **HMI** (`apps/web`): React + React Three Fiber, 11 screens:
-  - Overview: 3D line, command rail, permissives, batch, alarms
+- **HMI** (`apps/web`): React + React Three Fiber, 13 screens:
+  - Operator: a plain-language screen for shop-floor staff, with "What to do now" steps, one action button per step, a station strip with pictograms and alarms in plain words
+  - Overview: 3D line, command rail, guidance, permissives, batch, alarms
+  - PLC online: a simulated IDE-style online view of the ST program, with a POU tree, live values beside variables, the active CASE step, a ladder view of the output rungs and a watch table. It is not connected to a PLC and does not execute the ST.
   - Line: the shift register as the controller sees it
   - Batch: the electronic batch record and signatures
   - Quality: fill-weight chart, Cpk, OEE, reject Pareto
@@ -80,15 +82,15 @@ npm run dev          # http://127.0.0.1:5173
 
 ## Verify it
 
-| Command | What it does | Last result (2026-12-08) |
+| Command | What it does | Last result (2026-12-10) |
 |---|---|---|
 | `npm run typecheck` | `tsc --noEmit`, strict | 0 errors |
 | `npm run lint` | ESLint (typescript-eslint, react-hooks) | 0 problems |
 | `npm test` | Vitest: contracts, controller, plant, GMP layer, replay, 24 FAT | 94/94 passed |
 | `npm run fat:report` | Writes `docs/evidence/fat/olf4_fat_*.csv/json` | 24/24 PASS (virtual) |
 | `npm run build` | Static production build to `apps/web/dist` | OK |
-| `npm run test:e2e` | Playwright against the local build, using the installed Microsoft Edge | 23/23 passed |
-| `npm run test:live` | The E2E tests + 5 deployment checks against https://zmrii22.github.io/Auto360/ | 28/28 passed (2026-12-08, Edge) |
+| `npm run test:e2e` | Playwright against the local build, using the installed Microsoft Edge | 28/28 passed (2026-12-10) |
+| `npm run test:live` | The E2E tests + 5 deployment checks against https://zmrii22.github.io/Auto360/ | 28/28 passed (2026-12-08, Edge; before the Operator and PLC pages, re-run after deploying) |
 | `npm run verify` | typecheck + lint + test + build | OK |
 
 E2E uses `channel: 'msedge'`, so no browser download is needed. In CI it uses Chromium (`PW_CHANNEL=chromium`).

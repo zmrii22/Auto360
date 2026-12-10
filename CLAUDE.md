@@ -16,7 +16,7 @@ The machine is OLF-4, a simulated four-head oral liquid filling and capping line
 - `packages/controller`: `VirtualController.scan()` is one PLC scan with a fixed order (see `docs/03-SEQUENCE.md`). It must stay deterministic: no `Date`, no `Math.random`, and time always comes from the caller.
 - `packages/mechanics`: the plant. It only reacts to the controller's output image, and its randomness comes from the seeded RNG.
 - `packages/simulation`: wires plant and controller at a fixed 20 ms tick; trace, hash, replay, scenarios, 24 FAT scenarios. `gmp.ts` is the GMP layer in front of the controller: users/roles, session, audit chain, batch record, e-signatures. It is a demonstration, never described as validated.
-- `apps/web`: React HMI, 11 pages. It reads snapshots and sends commands through `runtime.send()` only. UI code never computes controller outputs.
+- `apps/web`: React HMI, 13 pages (including Operator, with plain-language guidance, and PLC online, a simulated IDE-style view of the ST whose values come from the snapshot via `src/plc/monitor.ts`; it never executes ST). It reads snapshots and sends commands through `runtime.send()` only. UI code never computes controller outputs.
 - `plc/codesys`: ST mirror of the controller (`FB_PackMLState`, `FB_IndexServo`, `FB_FillStation`, `FB_CapStation`, `FB_CheckWeigher`, `FB_ShiftRegister`, `FB_RejectVerify`, `FB_AlarmManager`, `PRG_Main`). When you change controller logic, update the matching ST block and `plc/README.md` (known differences).
 
 ## Commands

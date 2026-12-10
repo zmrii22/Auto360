@@ -8,6 +8,7 @@ import { CellScene, recipeOf, type CameraPreset } from '../scene/CellScene.tsx';
 import { COMPONENTS, type ComponentId } from '../scene/components.ts';
 import { ActiveAlarms, BatchPanel, CommandPanel, PermissivesPanel } from '../hmi/panels.tsx';
 import { ComponentDrawer } from '../hmi/drawers.tsx';
+import { GuidancePanel } from '../hmi/guidance.tsx';
 import { fmtTime, fmtVal } from '../ui/kit.tsx';
 
 function webglAvailable(): boolean {
@@ -152,6 +153,7 @@ export function Overview({ prefs, onOpenAlarms, onOpenBatch }: { prefs: Prefs; o
 
       <div className="rail" aria-label="Operator controls">
         <CommandPanel s={s} />
+        <GuidancePanel s={s} />
         <PermissivesPanel s={s} />
         <BatchPanel s={s} onOpenBatch={onOpenBatch} />
         <ActiveAlarms s={s} compact onOpen={onOpenAlarms} />

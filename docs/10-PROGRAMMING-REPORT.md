@@ -32,6 +32,18 @@ The previous machine (a conveyor sorting cell) was replaced as a whole. Nothing 
 - Tests: E2E suite rewritten for the new machine (7 HMI tests and operator test cases TC-01…TC-16); live-site suite adapted.
 - Documents 01–12, README, runbook, interview guide and standards note rewritten.
 
+### Revision 0.3.0 (2026-12-10): operator guidance and PLC online view
+
+- **Operator page:** a plain-language state banner and a "What to do now" step list built from the controller state. The current step has the only action button. Also a station strip with pictograms and alarms in plain words. The guidance panel also sits in the Overview rail.
+- **PLC online page:** a simulated online view in the style of an IEC 61131-3 IDE:
+  - POU tree of the 15 ST files
+  - ST editor with syntax colouring, live value boxes and the active CASE step
+  - ladder view of seven output rungs, each citing its `PRG_Main.st` line
+  - watch table
+
+  Values are mapped from the simulation snapshot (`apps/web/src/plc/monitor.ts`); the ST is not executed. The page is labelled "not connected to a PLC" and `PLC_RUNTIME_VALIDATION=NOT_VERIFIED`.
+- **E2E:** TC-17 to TC-21 added (`tests/e2e/operator-plc.spec.ts`), with screenshots 07, 08, 21, 22 and 23.
+
 ## Verification performed (actual commands, this machine)
 
 | Command | Result |
@@ -39,9 +51,9 @@ The previous machine (a conveyor sorting cell) was replaced as a whole. Nothing 
 | `npm run typecheck` | 0 errors |
 | `npm run lint` | 0 problems |
 | `npm test` | 94/94 passed (6 files) |
-| `npm run fat:report` | 24/24 PASS, virtual only; evidence IDs identical to the previous run |
+| `npm run fat:report` | 24/24 PASS, virtual only; evidence IDs identical to the previous run (re-run 2026-12-10) |
 | `npm run build` | built; one JS chunk 1,431 kB (397 kB gzip) |
-| `npm run test:e2e` | 23/23 passed (Microsoft Edge via Playwright `channel: msedge`, 4.3 min) |
+| `npm run test:e2e` | 28/28 passed (Microsoft Edge via Playwright `channel: msedge`, 5.1 min, 2026-12-10) |
 | `npm run plc:export` | 72 I/O points, 22 alarms, 3 recipes written |
 | `npm run test:live` | 28/28 passed against the deployed site (23 E2E + 5 deployment checks) |
 | ST compile | not run: no PLC compiler available on this machine (BLOCKED) |
@@ -58,6 +70,7 @@ The previous machine (a conveyor sorting cell) was replaced as a whole. Nothing 
 | ST self-review | Function-block output written from outside the block | Latched in a local variable in `PRG_Main` |
 | ST self-review | Two global variable lists with the same name | Persistent setpoints moved to `GVL_Setpoints` |
 | ST self-review | Array indexed by an enum (rejected with strict enums) | Index with `TO_INT(enum)` |
+| ST review (0.3.0) | `PRG_Main.st` hold-nozzle latch was a no-op, so the per-scan pulse from `FB_CheckWeigher` was lost | `IF fbWeigh.axHoldNozzle[h] THEN axHoldNozzle[h] := TRUE; END_IF;` |
 | Doc review | EBR and audit-trail exports did not say they were simulation output | Exports now carry scope `SIMULATION_DEMO_NOT_A_GMP_RECORD` |
 
 ## Known limitations

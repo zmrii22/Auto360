@@ -401,7 +401,7 @@ IF xCycleState THEN
                         astGroup := astTareOut, astNozzle := GVL_HMI.astNozzle);
                 FOR h := 1 TO 4 DO
                     GVL_Line.astReg[GVL_Config.G_TARE_OUT, h] := astTareOut[h];
-                    IF axHoldNozzle[h] THEN axHoldNozzle[h] := TRUE; END_IF;
+                    IF fbWeigh.axHoldNozzle[h] THEN axHoldNozzle[h] := TRUE; END_IF;   (* latch the per-scan pulse *)
                 END_FOR;
                 IF fbWeigh.xConsecLimit THEN xHoldLatched := TRUE; axEvent[10] := TRUE; END_IF;
                 IF fbWeigh.xCorrLimit THEN xHoldLatched := TRUE; axEvent[11] := TRUE; END_IF;

@@ -95,9 +95,10 @@ test('every screen renders', async ({ page }) => {
   const errors = await open(page);
   await login(page, 'op1');
   await createBatch(page, 'E2E-SCREENS');
-  const pages = ['overview', 'line', 'batch', 'quality', 'maintenance', 'io', 'alarms', 'audit', 'settings', 'fat', 'arch'];
+  const pages = ['overview', 'line', 'batch', 'quality', 'maintenance', 'io', 'alarms', 'audit', 'settings', 'fat', 'arch', 'operator'];
   let i = 10;
   for (const id of pages) {
+    if (i === 21) i = 23; // 21-22 are the PLC page shots from operator-plc.spec.ts
     await page.getByTestId(`nav-${id}`).click();
     await expect(page).toHaveURL(new RegExp(`#/${id}$`));
     await expect(page.locator('h1, [data-testid="machine-state"]').first()).toBeVisible();

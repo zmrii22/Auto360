@@ -13,6 +13,7 @@ Updated 2026-12-08, after the OLF-4 oral liquid line rebuild. **DONE** means imp
 | M5 ST source + interface mapping | DONE (source only) | `plc/codesys/*.st` (15 files), `plc/README.md` cross-reference and known differences |
 | M5 ST compilation | **BLOCKED** | No CODESYS/TwinCAT/OpenPLC (admin install required) |
 | M6 Docs, static deploy config | DONE | `docs/`, `deploy-pages.yml` |
+| M7 Operator guidance page and simulated PLC online view (ST + ladder) | DONE locally (not yet deployed) | E2E TC-17…TC-21; `npm run test:e2e` 28/28 on 2026-12-10 |
 | M6 Published site updated to OLF-4 | DONE | Commit 6568940 deployed by GitHub Actions; `npm run test:live` 28/28 passed against https://zmrii22.github.io/Auto360/ |
 | M6 Accessibility review | PARTIAL | Keyboard, native modal dialogs, shape + text status, reduced motion, aria-disabled reasons; no formal screen-reader audit |
 | M7 PLC runtime integration | **BLOCKED / NOT STARTED** | No runtime; optional |

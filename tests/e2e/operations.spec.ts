@@ -218,6 +218,8 @@ test.describe('records, traces and routing', () => {
       ['settings', /Settings/],
       ['fat', /FAT/],
       ['arch', /Architecture/],
+      ['operator', /Operator/],
+      ['plc', /PLC online/],
     ] as const) {
       await page.goto(`./#/${id}`);
       await expect(page.locator('h1')).toHaveText(heading);

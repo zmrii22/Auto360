@@ -90,7 +90,7 @@ npm run dev          # http://127.0.0.1:5173
 | `npm run fat:report` | Writes `docs/evidence/fat/olf4_fat_*.csv/json` | 24/24 PASS (virtual) |
 | `npm run build` | Static production build to `apps/web/dist` | OK |
 | `npm run test:e2e` | Playwright against the local build, using the installed Microsoft Edge | 28/28 passed (2026-12-10) |
-| `npm run test:live` | The E2E tests + 5 deployment checks against https://zmrii22.github.io/Auto360/ | 28/28 passed (2026-12-08, Edge; before the Operator and PLC pages, re-run after deploying) |
+| `npm run test:live` | The E2E tests + 5 deployment checks against https://zmrii22.github.io/Auto360/ | 33/33 passed (2026-12-10, Edge: 28 E2E + 5 deployment checks) |
 | `npm run verify` | typecheck + lint + test + build | OK |
 
 E2E uses `channel: 'msedge'`, so no browser download is needed. In CI it uses Chromium (`PW_CHANNEL=chromium`).

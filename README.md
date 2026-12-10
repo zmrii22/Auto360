@@ -111,7 +111,7 @@ scripts/                  FAT report and PLC artifact export
 
 ## Documents
 
-[01 SRS](docs/01-SRS.md) · [02 I/O list](docs/02-IO-LIST.md) · [03 Sequence](docs/03-SEQUENCE.md) · [04 Alarm matrix](docs/04-ALARM-MATRIX.md) · [05 HMI screens](docs/05-HMI-SCREENS.md) · [06 FAT plan + report](docs/06-FAT-PLAN.md) · [07 SAT checklist](docs/07-SAT-CHECKLIST.md) · [08 Risk & safety limits](docs/08-RISK-AND-SAFETY-LIMITS.md) · [09 Communications](docs/09-COMMUNICATIONS.md) · [10 Programming report](docs/10-PROGRAMMING-REPORT.md) · [11 Backup & restore](docs/11-BACKUP-RESTORE.md) · [12 PLC validation status](docs/12-PLC-VALIDATION-STATUS.md) · [Deployment runbook](docs/DEPLOYMENT-RUNBOOK.md) · [Interview guide](docs/INTERVIEW-GUIDE.md) · [Standards alignment note](docs/ISO-ALIGNMENT.md) · [Implementation status](docs/IMPLEMENTATION_STATUS.md)
+[01 SRS](docs/01-SRS.md) · [02 I/O list](docs/02-IO-LIST.md) · [03 Sequence](docs/03-SEQUENCE.md) · [04 Alarm matrix](docs/04-ALARM-MATRIX.md) · [05 HMI screens](docs/05-HMI-SCREENS.md) · [06 FAT plan + report](docs/06-FAT-PLAN.md) · [07 SAT checklist](docs/07-SAT-CHECKLIST.md) · [08 Risk & safety limits](docs/08-RISK-AND-SAFETY-LIMITS.md) · [09 Communications](docs/09-COMMUNICATIONS.md) · [10 Programming report](docs/10-PROGRAMMING-REPORT.md) · [11 Backup & restore](docs/11-BACKUP-RESTORE.md) · [12 PLC validation status](docs/12-PLC-VALIDATION-STATUS.md) · [Deployment runbook](docs/DEPLOYMENT-RUNBOOK.md) · [Interview guide](docs/INTERVIEW-GUIDE.md) · [Real-life guide](docs/REAL-LIFE-GUIDE.md) · [Standards alignment note](docs/ISO-ALIGNMENT.md) · [Implementation status](docs/IMPLEMENTATION_STATUS.md)
 
 ## Constraints this was built under
 

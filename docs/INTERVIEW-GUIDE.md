@@ -1,6 +1,6 @@
 # Interview guide: presenting AutoLine 360 · OLF-4
 
-A guide for walking an interviewer through the project in about ten minutes, with honest answers to the questions that usually follow.
+A guide for walking an interviewer through the project in about ten minutes, with honest answers to the questions that usually follow. For how each part maps to a real line, and two-sentence explanations of every concept, see [REAL-LIFE-GUIDE.md](REAL-LIFE-GUIDE.md).
 
 ## The one-line pitch
 
